@@ -4,7 +4,7 @@ from numpy import pi, sin, log, exp
 from numpy.fft import rfft
 # from pyfftw.builders import rfft
 from scipy.interpolate import interp1d
-from scipy.special import gamma, legendre, j1
+from scipy.special import gamma, legendre, j1, spherical_jn
 from scipy.integrate import quad
 
 
@@ -1014,6 +1014,7 @@ class NonLinear(object):
                 else:
                     self.M22, self.M13, self.Mcf11, self.Mcf22, self.Mcf13, self.Mcfct = L[
                         'M22'], L['M13'], L['Mcf11'], L['Mcf22'], L['Mcf13'], L['Mcfct']
+                    save = False
             except:
                 print ('Can\'t load loop matrices at %s. \n Computing new matrices.' % path)
                 load = False
@@ -1458,8 +1459,9 @@ class Projection(object):
     - k-binning or interpolation over the data k-array
     - Fiber collision corrections
     """
-    def __init__(self, kout, Om_AP, z_AP, nbinsmu=200, Qll=None, k_or=None, kp_or=None, binning=False, fibcol=False, co=common):
-
+    def __init__(self, kout, Om_AP, z_AP, nbinsmu=200, 
+        window_fourier_name=None, path_to_window=None, window_configspace_file=None, 
+        binning=False, fibcol=False, co=common):
 
         self.co = co
         self.kout = kout
@@ -1471,14 +1473,16 @@ class Projection(object):
         self.H = Hubble(self.Om, self.z)
 
         self.muacc = np.linspace(0., 1., nbinsmu)
-        # if Qll is None and not binning: kAP = self.kout
-        # else: kAP = self.co.k
         self.kgrid, self.mugrid = np.meshgrid(self.co.k, self.muacc, indexing='ij')
         self.arrayLegendremugrid = np.array(
             [(2 * 0 + 1) / 2. * legendre(0)(self.mugrid), (2 * 2 + 1) / 2. * legendre(2)(self.mugrid), ])
 
-        if Qll is not None:
-            self.loadWindow(self.co.k, Qll, k_or, kp_or)
+        if window_fourier_name is not None: 
+            self.path_to_window = path_to_window
+            self.window_fourier_name = window_fourier_name
+            self.window_configspace_file = window_configspace_file
+            self.setWindow()
+
         if binning:
             self.loadBinning(self.kout)
 
@@ -1532,31 +1536,44 @@ class Projection(object):
         elif bird.which is 'full':
             bird.fullPs = 1. / (qperp**2 * qpar) * self.integrAP(bird.fullPs, kp, arrayLegendremup, many=False)
 
-    def setWindow(self, load=True, save=True, path= './', window_fourier_name='pynest', window_configspace_file=None, Nl=3):
+    def setWindow(self, load=True, save=True, Nl=3, withmask=True, windowk=0.05):
+
+        """
+        Pre-load the window function to apply to the power spectrum by convolution in Fourier space
+        Wal is an array of shape l,l',k',k where so that $P_a(k) = \int dk' \sum_l W_{a l}(k,k') P_l(k')$
+        If it cannot find the file, it will compute a new one from a provided mask in configuration space.
+
+        Inputs
+        ------
+        withmask: whether to only do the convolution over a small range around k
+        windowk: the size of said range
+        """
         
-        self.p = np.arange(5e-3, 0.3, 1e-3)
+        self.p = np.concatenate([ np.geomspace(1e-5, 0.015, 100, endpoint=False) , np.arange(0.015, 0.3, 1e-3) ])
         
-        window_fourier_file = os.path.join(path, '%s.npy')%window_fourier_name
+        window_fourier_file = os.path.join(self.path_to_window, '%s.npy')%self.window_fourier_name
         
         if load is True:
             try:
                 self.Wal = np.load(window_fourier_file)
+                print ('Loaded mask: %s'%window_fourier_file)
+                save = False
             except:
                 print ('Can\'t load mask: %s \n instead,' % window_fourier_file )
                 load = False
             
         if load is False:
             print ('Computing new mask.')
-            if window_configspace_file is None:
+            if self.window_configspace_file is None:
                 print ('Error: please specify a configuration-space mask file.')
                 compute = False
             else:    
                 try:
                     #swindow_config_space = np.loadtxt('dev_window_BOSS_CMASS_z057.dat')
-                    swindow_config_space = np.loadtxt(window_configspace_file)
+                    swindow_config_space = np.loadtxt(self.window_configspace_file)
                     compute = True
                 except:
-                    print ('Error: can\'t load mask file: %s.'%window_configspace_file)
+                    print ('Error: can\'t load mask file: %s.'%self.window_configspace_file)
                     compute = False
         
             if compute is True:
@@ -1577,7 +1594,7 @@ class Projection(object):
 
                 Qal = np.einsum('alp,ps->als', Calp, Qp)
 
-                self.fftsettings = dict(Nmax=4096, xmin=sw[0], xmax=sw[-1]*100., bias=-0.6)
+                self.fftsettings = dict(Nmax=4096, xmin=sw[0], xmax=sw[-1]*100., bias=-1.6) # 1e-2 - 1e6 [Mpc/h]
                 self.fft = FFTLog(**self.fftsettings)
                 self.pPow = exp(np.einsum('n,s->ns', -self.fft.Pow-3., log(self.p)))
                 self.M = np.empty(shape=(Nl, self.fft.Pow.shape[0]), dtype='complex')
@@ -1595,46 +1612,30 @@ class Projection(object):
                     print ('Saving mask: %s'%window_fourier_file)
                     np.save(window_fourier_file, self.Wal)
 
-    def loadWindow(self, kout, Qll, setk_or, setkp_or, withmask=True, windowk=0.05):
-        """
-        Pre-load the window function to apply to the power spectrum by convolution in Fourier space
-        Qll is an array of shape l,l',k',k where so that $$P_l(k) = \int dk' \sum_l' Q_{l l'}(k',k) P_l'(k')$$
-        The original k on which Qll is evaluated is given by setk_or and k' by setkp_or.
+        self.Wal = self.Wal[:,:self.co.Nl]
 
-        Inputs
-        ------
-        withmask: whether to only do the convolution over a small range around k
-        windowk: the size of said range
-        """
         # Apply masking centered around the value of k
         if withmask:
-            kpgrid, kgrid = np.meshgrid(setkp_or, setk_or, indexing='ij')
+            kpgrid, kgrid = np.meshgrid(self.p, self.co.k, indexing='ij')
             mask = (kpgrid < kgrid + windowk) & (kpgrid > kgrid - windowk)
-            Qllmasked = np.einsum('lpkn,kn->lpkn', Qll, mask)
+            Wal_masked = np.einsum('alkp,pk->alkp', self.Wal, mask)
 
         # the spacing (needed to do the convolution as a sum)
-        deltak = setkp_or[1:] - setkp_or[:-1]
-        deltak = np.concatenate([[0], deltak])
-        Qlldk = np.einsum('lpkn,k->lpkn', Qllmasked, deltak)
-
-        # Only keep value of setkp_or in the relevant range
-        #maskred = ((setkp_or>setkout.min()-0.1*windowk)&(setkp_or<setkout.max()+windowk))
-        maskred = ((setkp_or > self.kout.min()) & (setkp_or < self.kout.max() + windowk))
-        self.Qlldk = interp1d(setk_or, Qlldk[:self.co.Nl, :self.co.Nl, maskred, :],
-                              axis=-1, kind='cubic', bounds_error=False, fill_value='extrapolate')(self.co.k)
-        self.kQ = setkp_or[maskred]
+        deltap = self.p[1:] - self.p[:-1]
+        deltap = np.concatenate([[0], deltap])
+        self.Waldk = np.einsum('alkp,p->alkp', Wal_masked, deltap)
 
     def integrWindow(self, P, many=False):
         """
         Convolve the window functions to a power spectrum P
         """
-        Pk = interp1d(self.co.k, P, axis=-1, kind='cubic', bounds_error=False, fill_value='extrapolate')(self.kQ)
+        Pk = interp1d(self.co.k, P, axis=-1, kind='cubic', bounds_error=False, fill_value='extrapolate')(self.p)
         # (multipole l, multipole ' p, k, k' m) , (multipole ', power pectra s, k' m)
         #print (self.Qlldk.shape, Pk.shape)
         if many:
-            return np.einsum('lpkm,psk->lsm', self.Qlldk, Pk)
+            return np.einsum('alkp,lsp->ask', self.Waldk, Pk)
         else:
-            return np.einsum('lpkm,pk->lm', self.Qlldk, Pk)
+            return np.einsum('alkp,lp->ak', self.Waldk, Pk)
 
     def Window(self, bird):
         """
