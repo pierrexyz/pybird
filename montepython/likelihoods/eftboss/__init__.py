@@ -2,8 +2,7 @@ from montepython.likelihood_class import Likelihood
 
 import yaml
 import os, sys
-sys.path.append('/Users/Pierre/Documents/github/pybird/pybird/')
-from likelihood import Likelihood as Likelihood_bird
+from pybird.likelihood import Likelihood as Likelihood_bird
 
 class eftboss(Likelihood):
 
