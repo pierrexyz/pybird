@@ -1,21 +1,18 @@
-data_path: '/cluster/work/refregier/alexree/local_packages/pybird_emu/data/eftboss/'
+data_path: '../data/eftboss/'
 data_file: 'boss_dr12_2pt.h5'
+
+with_emu: True
 
 output: 'bPk'
 multipole: 3
 with_wedge: False
 wedge_type: 'PA-w1-w2'
-
 with_bao_rec: False
-
-with_emu: True
-fftaccboost: 2
-
 with_ap: True
 with_survey_mask: True
 
 sky:
-     cmass_ngc: # PA,    w1,    w2
+     cmass_ngc: # P0, P2, P4
           min: [0.01, 0.01, 0.01]
           max: [0.20, 0.20, 0.20] 
      cmass_sgc:
@@ -34,7 +31,7 @@ write:
     fake: False
     plot: False
     show: False
-    out_path: 'data/eftboss/out/'
+    out_path: '../data/eftboss/out/'
     out_name: 'boss_pk_eft' 
 
 km: 0.7
@@ -48,33 +45,31 @@ with_loop_prior: False
 
 eft_prior:
      b1:
-          type: flat #lognormal
-          mean: [0.8, 0.8, 0.8, 0.8] # PZ: change this to b1_mean = 2, such that log b1 ~ 0.8
-          range: [0.8944, 0.8944, 0.8944, 0.8944]
+          type: flat 
      b2:
           type: gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.]  
+          range: [5., 5., 5., 5.]  
      b4:
           type: gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
      b3:
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.]  
+          range: [5., 5., 5., 5.]  
      cct: # mu^0 k^2 P11
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.]  
+          range: [5., 5., 5., 5.]  
      cr1: # mu^2 k^2 P11
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
      cr2: # mu^4 k^2 P11
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
      ce0: # k^0 monopole
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
@@ -82,19 +77,19 @@ eft_prior:
      ce1: # mu^0 k^2 / km^2
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
      ce2: # f mu^2 k^2 / kr^2
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
      cr4: # mu^4 k^4 P11 (nnlo)
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
      cr6: # # mu^6 k^4 P11 (nnlo)
           type: marg_gauss
           mean: [0., 0., 0., 0.] 
-          range: [2., 2., 2., 2.] 
+          range: [5., 5., 5., 5.] 
 
 
 

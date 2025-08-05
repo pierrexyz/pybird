@@ -9,7 +9,7 @@ vectorize: True # if True, vectorize only when possible
 measure: False # 
 
 boltzmann: 'Symbolic'
-minimizers: ['minuit', 'adam', 'adam', 'minuit']
+minimizers: ['minuit', 'adam']
 samplers: ['fisher', 'emcee']
 
 
