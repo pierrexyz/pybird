@@ -2,94 +2,29 @@ from pybird.module import *
 from fftlog.fftlog import FFTLog
 from fftlog.sbt import MPC
 from fftlog.utils import CoefWindow
+from scipy.special import loggamma
 from pybird.common import co
-import numpy as np #this module is numpy-based as it does not get called during the liklelihood at runtime 
+from pybird.utils import _get_path_cache
 
 class NonLinear(object):
-    """
-    Computes the one-loop power spectrum and correlation function using FFTLog.
-    
-    The NonLinear class calculates the one-loop power spectrum (P22, P13) and one-loop
-    correlation function multipoles using the FFTLog method, which allows for efficient
-    spherical Bessel transforms between Fourier and configuration space. The correlation
-    function is particularly useful for performing the IR-resummation of the power spectrum.
-    
-    Loop integrals and spherical Bessel transform matrices are either loaded from disk
-    or computed at instantiation and optionally saved for future use.
-    
-    Attributes:
-        co (Common): Common parameters shared across calculations.
-        fftsettings (dict): Settings for FFTLog (Nmax, xmin, xmax, bias, window).
-        fft (FFTLog): FFTLog engine for the transforms.
-        pyegg (str): Path to the cached matrices file.
-        
-        M22 (ndarray): 22-loop power spectrum matrices.
-        M13 (ndarray): 13-loop power spectrum matrices.
-        Mcf11 (ndarray): Linear correlation function multipole matrices.
-        Ml (ndarray): Auxiliary matrices for loop correlation function.
-        Mcf22 (ndarray): 22-loop correlation function multipole matrices.
-        Mcf13 (ndarray): 13-loop correlation function multipole matrices.
-        Mcfct (ndarray): Counterterm correlation function matrices.
-        
-        kPow (ndarray): k^n powers for the loop power spectrum evaluation.
-        sPow (ndarray): s^n powers for the loop correlation function evaluation.
-        
-        optipathP22 (einsum_path): Optimized einsum path for 22-loop power spectrum.
-        optipathC13l (einsum_path): Optimized einsum path for 13-loop correlation function.
-        optipathC22l (einsum_path): Optimized einsum path for 22-loop correlation function.
-    
-    Methods:
-        setM22(): Compute the 22-loop power spectrum matrices.
-        setM13(): Compute the 13-loop power spectrum matrices.
-        setMcf11(): Compute the linear correlation function matrices.
-        setMl(): Compute the auxiliary matrices for loop correlation function.
-        setMcf22(): Compute the 22-loop correlation function matrices.
-        setMcf13(): Compute the 13-loop correlation function matrices.
-        setMcfct(): Compute the counterterm correlation function matrices.
-        
-        setkPow(): Compute the k^n powers for the loop power spectrum.
-        setsPow(): Compute the s^n powers for the loop correlation function.
-        
-        CoefkPow(Coef): Multiply coefficients with k^n powers.
-        CoefsPow(Coef): Multiply coefficients with s^n powers.
-        
-        makeP22(CoefkPow, bird): Compute the 22-loop power spectrum.
-        makeP13(CoefkPow, bird): Compute the 13-loop power spectrum.
-        makeC11(CoefsPow, bird): Compute the linear correlation function.
-        makeCct(CoefsPow, bird): Compute the counterterm correlation function.
-        makeC22l(CoefsPow, bird): Compute the 22-loop correlation function.
-        makeC13l(CoefsPow, bird): Compute the 13-loop correlation function.
-        
-        Coef(bird): Compute the FFTLog coefficients for the input linear power spectrum.
-        Ps(bird): Compute the loop power spectrum.
-        Cf(bird): Compute the loop correlation function.
-        PsCf(bird): Compute both loop power spectrum and correlation function.
-        clean_lowk(bird): Clean up low-k values of loop power spectra.
+    """One-loop power spectrum and correlation function by FFTLog.
+
+    The input linear power spectrum is decomposed on complex power laws k^(Pow_n); the loops are then
+    contractions of its coefficients with precomputed matrices: ``P22 = k^3 c M22 c``, ``P13 = k^3 P11 M13 c``,
+    and their spherical Bessel transforms for the correlation function multipoles (also used by the IR resummation).
+
+    Matrices are loaded from the cache file ``pyegg`` (``pyegg<NFFT>_..._nl<Nl>.npz``) when it matches the FFTLog
+    configuration, otherwise built at instantiation (vectorised in NumPy) and saved.
+
+    Key attributes: ``M22`` (N22, Nfft, Nfft), ``M13`` (N13, Nfft), ``Mcf11``, ``Mcfct`` (Nl, Nfft),
+    ``Mcf22`` (N22, Nl, Nfft, Nfft), ``Mcf13`` (N13, Nl, Nfft, Nfft), ``kPow`` (Nfft, Nk) on ``co.k``, ``sPow`` (Nfft, Ns) on ``co.s``.
     """
 
     def __init__(self, load_matrix=True, save_matrix=True, path=None, NFFT=256, fftbias=-1.6, co=co):
-        """Initialize the NonLinear engine for one-loop calculations.
-        
-        Parameters
-        ----------
-        load_matrix : bool, optional
-            Whether to load pre-computed matrices from disk, by default True
-        save_matrix : bool, optional
-            Whether to save computed matrices to disk for future use, by default True
-        path : str, optional
-            Directory path for saving/loading matrix files. If None, uses pybird/data/tmp, by default None
-        NFFT : int, optional
-            Number of FFT points for FFTLog transforms, by default 256
-        fftbias : float, optional
-            Real power bias parameter for FFTLog decomposition, by default -1.6
-        co : Common, optional
-            Common parameters object, by default co
-            
-        Notes
-        -----
-        The initialization computes or loads the loop matrices (M22, M13) and correlation
-        function transform matrices. Matrix files are named based on NFFT, bias, and
-        multipole settings to ensure correct caching.
+        """Set up the FFTLog engine (``NFFT`` points, power-law bias ``fftbias``) and load, or compute and save, the loop matrices.
+
+        ``path`` is the cache directory (default: the pybird user cache directory); the file name depends on NFFT, Nl,
+        and on the loop basis (galaxy-matter, exact time, tidal alignments, or fftbias for the default).
         """
 
         self.co = co
@@ -97,23 +32,7 @@ class NonLinear(object):
         self.fftsettings = dict(Nmax=NFFT, xmin=1.e-4, xmax=100., bias=fftbias, window=0.2) # notice that if one wants to resolve the Cf up to s ~ 1000 (which is clearly way beyond what we can analyze) use here xmin=1e-5 instead 
         self.fft = FFTLog(**self.fftsettings)
 
-        # Set default path to platform-appropriate cache directory if not specified
-        if path is None:
-            import os
-            
-            # Use platformdirs for proper cross-platform cache directory
-            try:
-                import platformdirs
-                cache_dir = platformdirs.user_cache_dir("pybird", "pybird")
-            except ImportError:
-                # Fallback if platformdirs somehow not available
-                import tempfile
-                cache_dir = os.path.join(tempfile.gettempdir(), "pybird_cache")
-            
-            path = os.path.join(cache_dir, 'loop_matrices')
-            # Create directory if it doesn't exist
-            os.makedirs(path, exist_ok=True)
-
+        if path is None: path = _get_path_cache()
         if self.co.halohalo:
             if self.co.exact_time: self.pyegg = os.path.join(path, 'pyegg%s_nl%s_exact_time.npz') % (NFFT, self.co.Nl)
             elif self.co.with_tidal_alignments: self.pyegg = os.path.join(path, 'pyegg%s_nl%s_tidal_alignments.npz') % (NFFT, self.co.Nl)
@@ -135,7 +54,6 @@ class NonLinear(object):
                 load_matrix = False
 
         if not load_matrix:
-            if is_jax: print ('WARNING: Loop matrix computation is extremely slow because jax is enabled! \n ADVICE: stop this run and start a new one with jax disabled. \n The loop matrices, fastly computed, will be saved. \n Then, restart your run in jax that will be able to load the pre-computed loop matrices.  ')
             print ('Computing loop matrices...')
             self.setM22()
             self.setM13()
@@ -161,143 +79,94 @@ class NonLinear(object):
         self.optipathC22l = einsum_path('ns,ms,blnm->bls', self.sPow, self.sPow, self.Mcf13, optimize='optimal')[0]
 
     def setM22(self):
-        """ Compute the 22-loop power spectrum matrices. Called at the instantiation of the class if the matrices are not loaded. """
-        # self.M22 = empty(shape=(self.co.N22, self.fft.Pow.shape[0], self.fft.Pow.shape[0]), dtype='complex')
-        # # common piece of M22
-        # Ma = empty(shape=(self.fft.Pow.shape[0], self.fft.Pow.shape[0]), dtype='complex')
-        # for u, n1 in enumerate(-0.5 * self.fft.Pow):
-        #     for v, n2 in enumerate(-0.5 * self.fft.Pow):
-        #         Ma[u, v] = M22a(n1, n2)
-        # for i in range(self.co.N22):
-        #     # singular piece of M22
-        #     Mb = empty(shape=(self.fft.Pow.shape[0], self.fft.Pow.shape[0]), dtype='complex')
-        #     for u, n1 in enumerate(-0.5 * self.fft.Pow):
-        #         for v, n2 in enumerate(-0.5 * self.fft.Pow):
-        #             if self.co.halohalo:
-        #                 if self.co.exact_time: Mb[u, v] = M22e[i](n1, n2)
-        #                 elif self.co.with_tidal_alignments: Mb[u, v] = M22ta[i](n1, n2)
-        #                 else: Mb[u, v] = M22b[i](n1, n2)
-        #             else: Mb[u, v] = M22gm[i](n1, n2)
-        #     self.M22[i] = Ma * Mb
-
-        def _M22(i, n1, n2):
-            if self.co.halohalo:
-                if self.co.exact_time: return M22e[i](n1, n2)
-                elif self.co.with_tidal_alignments: return M22ta[i](n1, n2)
-                else: return M22b[i](n1, n2)
-            else: return M22gm[i](n1, n2)
-
-        Ma = array([[M22a(n1, n2) for n2 in -0.5 * self.fft.Pow] for n1 in -0.5 * self.fft.Pow]) # common piece of M22
-        self.M22 = self.co.N22 * [None]
-        for i in range(self.co.N22):
-            Mb = array([[_M22(i, n1, n2) for n2 in -0.5 * self.fft.Pow] for n1 in -0.5 * self.fft.Pow]) # singular piece of M22
-            self.M22[i] = Ma * Mb
-        self.M22 = array(self.M22)
+        """ Compute the 22-loop power spectrum matrices ``M22`` (N22, Nfft, Nfft), vectorised in NumPy (fast for both backends). """
+        n1, n2 = np.meshgrid(-0.5 * np.asarray(self.fft.Pow), -0.5 * np.asarray(self.fft.Pow), indexing='ij')
+        if not self.co.halohalo: Mb = M22gm
+        elif self.co.exact_time: Mb = M22e
+        elif self.co.with_tidal_alignments: Mb = M22ta
+        else: Mb = M22b
+        Ma = M22a(n1, n2) # common piece of M22, times its singular pieces
+        self.M22 = array(np.array([Ma * Mb[i](n1, n2) for i in range(self.co.N22)]))
 
     def setM13(self):
-        """ Compute the 13-loop power spectrum matrices. Called at the instantiation of the class if the matrices are not loaded. """
-        # self.M13 = empty(shape=(self.co.N13, self.fft.Pow.shape[0]), dtype='complex')
-        self.M13 = self.co.N13 * [None]
-        Ma = M13a(-0.5 * self.fft.Pow)
-        for i in range(self.co.N13):
-            if self.co.halohalo:
-                if self.co.exact_time: self.M13[i] = Ma * M13e[i](-0.5 * self.fft.Pow)
-                elif self.co.with_tidal_alignments: self.M13[i] = Ma * M13ta[i](-0.5 * self.fft.Pow)
-                else: self.M13[i] = Ma * M13b[i](-0.5 * self.fft.Pow)
-            else: self.M13[i] = Ma * M13gm[i](-0.5 * self.fft.Pow)
-        self.M13 = array(self.M13)
+        """ Compute the 13-loop power spectrum matrices ``M13`` (N13, Nfft), vectorised in NumPy. """
+        n1 = -0.5 * np.asarray(self.fft.Pow)
+        if not self.co.halohalo: Mb = M13gm
+        elif self.co.exact_time: Mb = M13e
+        elif self.co.with_tidal_alignments: Mb = M13ta
+        else: Mb = M13b
+        Ma = M13a(n1)
+        self.M13 = array(np.array([Ma * Mb[i](n1) for i in range(self.co._N13)]))
 
     def setMcf11(self):
-        """ Compute the 11-loop correlation function matrices. Called at the instantiation of the class if the matrices are not loaded. """
-        # self.Mcf11 = empty(shape=(self.co.Nl, self.fft.Pow.shape[0]), dtype='complex')
-        # for l in range(self.co.Nl):
-        #     for u, n1 in enumerate(-0.5 * self.fft.Pow):
-        #         self.Mcf11[l, u] = 1j**(2*l) * MPC(2 * l, n1)
-        self.Mcf11 = array([[1j**(2*l) * MPC(2 * l, n1) for n1 in -0.5 * self.fft.Pow] for l in range(self.co.Nl)])
+        """ Compute the linear correlation function matrices ``Mcf11`` (Nl, Nfft): spherical Bessel transforms of the power laws. """
+        n1 = -0.5 * np.asarray(self.fft.Pow)
+        self.Mcf11 = array(np.array([1j**(2*l) * np.asarray(MPC(2 * l, n1)) for l in range(self.co.Nl)]))
 
     def setMl(self):
-        """ Compute the power spectrum to correlation function spherical Bessel transform matrices. Called at the instantiation of the class if the matrices are not loaded. """
-        # self.Ml = empty(shape=(self.co.Nl, self.fft.Pow.shape[0], self.fft.Pow.shape[0]), dtype='complex')
-        # for l in range(self.co.Nl):
-        #     for u, n1 in enumerate(-0.5 * self.fft.Pow):
-        #         for v, n2 in enumerate(-0.5 * self.fft.Pow):
-        #             self.Ml[l, u, v] = 1j**(2*l) * MPC(2 * l, n1 + n2 - 1.5)
-        self.Ml = array([[[1j**(2*l) * MPC(2 * l, n1 + n2 - 1.5) for n1 in -0.5 * self.fft.Pow] for n2 in -0.5 * self.fft.Pow] for l in range(self.co.Nl)])
+        """ Compute the spherical Bessel transform matrices ``Ml`` (Nl, Nfft, Nfft) of the products of two power laws (not cached on disk). """
+        n = -0.5 * np.asarray(self.fft.Pow)
+        self.Ml = np.array([1j**(2*l) * np.asarray(MPC(2 * l, n[:, None] + n[None, :] - 1.5)) for l in range(self.co.Nl)])
 
     def setMcf22(self):
-        """ Compute the 22-loop correlation function matrices. Called at the instantiation of the class if the matrices are not loaded. """
+        """ Compute the 22-loop correlation function matrices ``Mcf22`` (N22, Nl, Nfft, Nfft) from ``Ml`` and ``M22``. """
         self.Mcf22 = array(np.einsum('lnm,bnm->blnm', self.Ml, self.M22))
 
     def setMcf13(self):
-        """ Compute the 13-loop correlation function matrices. Called at the instantiation of the class if the matrices are not loaded. """
+        """ Compute the 13-loop correlation function matrices ``Mcf13`` (N13, Nl, Nfft, Nfft) from ``Ml`` and ``M13``. """
         self.Mcf13 = array(np.einsum('lnm,bn->blnm', self.Ml, self.M13))
 
     def setMcfct(self):
-        """ Compute the counterterm correlation function matrices. Called at the instantiation of the class if the matrices are not loaded. """
-        # self.Mcfct = empty(shape=(self.co.Nl, self.fft.Pow.shape[0]), dtype='complex')
-        # for l in range(self.co.Nl):
-        #     for u, n1 in enumerate(-0.5 * self.fft.Pow - 1.):
-        #         self.Mcfct[l, u] = 1j**(2*l) * MPC(2 * l, n1)
-        self.Mcfct = array([[1j**(2*l) * MPC(2 * l, n1) for n1 in -0.5 * self.fft.Pow - 1.] for l in range(self.co.Nl)])
+        """ Compute the counterterm correlation function matrices ``Mcfct`` (Nl, Nfft), the transforms of k^2 P_lin. """
+        n1 = -0.5 * np.asarray(self.fft.Pow) - 1.
+        self.Mcfct = array(np.array([1j**(2*l) * np.asarray(MPC(2 * l, n1)) for l in range(self.co.Nl)]))
 
     def setkPow(self):
-        """ Compute the k's to the powers of the FFTLog to evaluate the loop power spectrum. Called at the instantiation of the class. """
+        """ Compute ``kPow`` (Nfft, Nk): ``co.k`` to the FFTLog powers. """
         self.kPow = array(np.exp(np.einsum('n,k->nk', self.fft.Pow, log(self.co.k))))
 
     def setsPow(self):
-        """ Compute the s's to the powers of the FFTLog to evaluate the loop correlation function. Called at the instantiation of the class. """
+        """ Compute ``sPow`` (Nfft, Ns): ``co.s`` to the powers -Pow - 3 of the FFTLog transforms. """
         self.sPow = array(np.exp(np.einsum('n,s->ns', -self.fft.Pow - 3., log(self.co.s))))
 
     def CoefkPow(self, Coef):
-        """ Multiply the coefficients with the k's to the powers of the FFTLog to evaluate the loop power spectrum. """
+        """ FFTLog coefficients times ``kPow``, (Nfft, Nk). """
         return array(einsum('n,nk->nk', Coef, self.kPow))
 
     def CoefsPow(self, Coef):
-        """ Multiply the coefficients with the s's to the powers of the FFTLog to evaluate the correlation function. """
+        """ FFTLog coefficients times ``sPow``, (Nfft, Ns). """
         return array(einsum('n,ns->ns', Coef, self.sPow))
 
     def makeP22(self, CoefkPow, bird):
-        """ Perform the 22-loop power spectrum matrix multiplications """
+        """ Set ``bird.P22`` (N22, Nk). """
         bird.P22 = self.co.k**3 * real(einsum('nk,mk,bnm->bk', CoefkPow, CoefkPow, self.M22, optimize=self.optipathP22))
 
     def makeP13(self, CoefkPow, bird):
-        """ Perform the 13-loop power spectrum matrix multiplications """
+        """ Set ``bird.P13`` (N13, Nk), including the factor ``bird.P11``. """
         bird.P13 = self.co.k**3 * bird.P11 * real(einsum('nk,bn->bk', CoefkPow, self.M13, optimize=self.optipathP13))
 
     def makeC11(self, CoefsPow, bird):
-        """ Perform the linear correlation function matrix multiplications """
+        """ Set ``bird.C11`` (Nl, Ns), the linear correlation function multipoles (without the powers of f). """
         bird.C11 = real(einsum('ns,ln->ls', CoefsPow, self.Mcf11))
 
     def makeCct(self, CoefsPow, bird):
-        """ Perform the counterterm correlation function matrix multiplications """
+        """ Set ``bird.Cct`` (Nl, Ns), the multipoles of the transform of k^2 P_lin, divided by s^2. """
         bird.Cct = self.co.s**-2 * real(einsum('ns,ln->ls', CoefsPow, self.Mcfct))
 
     def makeC22l(self, CoefsPow, bird):
-        """ Perform the 22-loop correlation function matrix multiplications """
+        """ Set ``bird.C22l`` (Nl, N22, Ns). """
         bird.C22l = real(einsum('ns,ms,blnm->lbs', CoefsPow, CoefsPow, self.Mcf22, optimize=self.optipathC22l))
 
     def makeC13l(self, CoefsPow, bird):
-        """ Perform the 13-loop correlation function matrix multiplications """
+        """ Set ``bird.C13l`` (Nl, N13, Ns). """
         bird.C13l = real(einsum('ns,ms,blnm->lbs', CoefsPow, CoefsPow, self.Mcf13, optimize=self.optipathC13l))
 
     def Coef(self, bird):
-        """ Perform the FFTLog (i.e. calculate the coefficients of the FFTLog) of the input linear power spectrum in the given a Bird().
-
-        Parameters
-        ----------
-        bird : class
-            an object of type Bird()
-        """
+        """ FFTLog coefficients (Nfft,) of the input linear power spectrum ``bird.Pin_2`` on ``bird.kin`` (``pk_lin_2`` if given, else ``pk_lin``). """
         return self.fft.Coef(bird.kin, bird.Pin_2)
 
     def Ps(self, bird):
-        """ Compute the loop power spectrum given a Bird(). Perform the FFTLog and the matrix multiplications.
-
-        Parameters
-        ----------
-        bird : class
-            an object of type Bird()
-        """
+        """ Compute the loop power spectrum: set ``bird.P22`` and ``bird.P13``. """
         coef = self.Coef(bird)
         coefkPow = self.CoefkPow(coef)
         self.makeP22(coefkPow, bird)
@@ -305,22 +174,7 @@ class NonLinear(object):
         self.clean_lowk(bird)
 
     def Cf(self, bird):
-        """Compute the loop correlation function given a Bird().
-        
-        Performs the FFTLog spherical Bessel transform and matrix multiplications
-        to compute the one-loop correlation function multipoles.
-
-        Parameters
-        ----------
-        bird : Bird
-            Bird object containing cosmological parameters and linear power spectrum
-            
-        Notes
-        -----
-        This method computes C11, C22l, and C13l terms, which are the correlation
-        function multipoles corresponding to linear, 22-loop, and 13-loop contributions.
-        The results are stored in the bird object.
-        """
+        """ Compute the correlation function pieces: set ``bird.C11``, ``bird.Cct``, ``bird.C22l`` and ``bird.C13l``. """
         coef = self.Coef(bird)
         coefsPow = self.CoefsPow(coef)
         self.makeC11(coefsPow, bird)
@@ -329,21 +183,7 @@ class NonLinear(object):
         self.makeC13l(coefsPow, bird)
 
     def PsCf(self, bird):
-        """Compute both power spectrum and correlation function loop terms.
-        
-        This is the main method that computes both the one-loop power spectrum
-        and correlation function multipoles for a given Bird object.
-
-        Parameters
-        ----------
-        bird : Bird
-            Bird object containing cosmological parameters and linear power spectrum
-            
-        Notes
-        -----
-        This method combines Ps() and Cf() calculations, computing all one-loop
-        terms (P22, P13, C11, C22l, C13l) and counterterms efficiently.
-        """
+        """ Compute the loop power spectrum and the correlation function pieces with one FFTLog (``Ps`` and ``Cf``). """
         coef = self.Coef(bird)
 
         coefkPow = self.CoefkPow(coef)
@@ -358,17 +198,18 @@ class NonLinear(object):
         self.makeC13l(coefsPow, bird)
 
     def clean_lowk(self, bird):
-        if self.co.id_kstable > 0: # = 1 if kmin < 0.001,
-            bird.P22[:, 0] = 1. * bird.P22[:, 1] # replace junky P22(kmin) = P22(0.001)
-            bird.P13[:, 0] = 1. * bird.P13[:, 1] # replace junky P13(kmin) = P22(0.001)
+        """ When ``co.k`` is extended below 0.001 (``co.id_kstable`` > 0), replace the numerically unstable loops at kmin by their values at the next k. """
+        if self.co.id_kstable > 0: # = 5 (number of extra k below 0.001) if kmin < 0.001
+            bird.P22[:, 0] = 1. * bird.P22[:, 1] # replace junky P22(kmin) by P22 at the next k
+            bird.P13[:, 0] = 1. * bird.P13[:, 1] # replace junky P13(kmin) by P13 at the next k
 
 def M13a(n1):
-    """ Common part of the 13-loop matrices """
+    """ Common part of the 13-loop matrices (n1 = -Pow/2). """
     return np.tan(n1 * pi) / (14. * (-3 + n1) * (-2 + n1) * (-1 + n1) * n1 * pi)
 
 def M22a(n1, n2):
-    """ Common part of the 22-loop matrices """
-    return (gamma(1.5 - n1) * gamma(1.5 - n2) * gamma(-1.5 + n1 + n2)) / (8. * pi**1.5 * gamma(n1) * gamma(3 - n1 - n2) * gamma(n2))
+    """ Common part of the 22-loop matrices, in log space: the Gamma products underflow at abs(Im n) > ~200 (NFFT >= 1024) """
+    return np.exp(loggamma(1.5 - n1) + loggamma(1.5 - n2) + loggamma(-1.5 + n1 + n2) - loggamma(n1) - loggamma(3 - n1 - n2) - loggamma(n2)) / (8. * pi**1.5)
 
 # specific part of the 13-loop matrices
 M13b = {

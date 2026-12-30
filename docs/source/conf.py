@@ -15,42 +15,18 @@ sys.path.insert(0, os.path.abspath('../..'))  # pybird_emu root
 sys.path.insert(0, os.path.abspath('..'))     # pybird package directory
 
 # Standard autodoc mock imports - simple and reliable
-autodoc_mock_imports = [
-    # NumPy and all its submodules
-    'numpy', 'numpy.fft', 'numpy.linalg', 'numpy.random',
-
-    # SciPy and all its submodules
-    'scipy', 'scipy.optimize', 'scipy.interpolate', 'scipy.special',
-    'scipy.integrate', 'scipy.linalg', 'scipy.fftpack', 'scipy.constants',
-    'scipy.stats', 'scipy.ndimage', 'scipy.signal',
-
-    # External dependencies
-    'h5py', 'yaml', 'classy', 'pandas',
-
-    # JAX ecosystem
-    'jax', 'jax.numpy', 'jax.nn', 'jax.random', 'jax.scipy', 'jax.scipy.linalg', 'jax.scipy.special',
-    'flax', 'flax.linen', 'flax.training', 'flax.training.train_state', 'flax.linen.nn',
-    'optax',
-
-    # MCMC and sampling
-    'iminuit', 'emcee', 'zeus', 'blackjax', 'numpyro',
-
-    # Plotting and visualization
-    'matplotlib', 'matplotlib.pyplot', 'getdist',
-
-    # FFTLog dependencies
-    'fftlog', 'fftlog.fftlog', 'fftlog.sbt', 'fftlog.utils',
-
-    # Additional common dependencies
-    'tqdm', 'pickle', 'joblib', 'multiprocessing'
+autodoc_mock_imports = [ # optional extras only: the core dependencies are installed with PyBird (module-level arrays cannot be built from mocks)
+    'jax', 'jaxlib', 'flax', 'optax', 'blackjax', 'numpyro', 'zeus', 'nautilus', 'interpax', 'equinox', 'lineax',
+    'classy', 'camb', 'baccoemu', 'cobaya', 'getdist', 'sacc', 'cosmopower_jax', 'pandas',
 ]
 
 # Configuration
 project = 'PyBird'
-copyright = '2025, Pierre Zhang, Guido D\'Amico and Alexander Reeves'
+copyright = '2020-2026, Pierre Zhang, Guido D\'Amico and Alexander Reeves'
 author = 'Pierre Zhang, Guido D\'Amico and Alexander Reeves'
-version = '0.2.1'
-release = '0.2.1'
+import tomllib
+with open(os.path.join(os.path.dirname(__file__), '..', '..', 'pyproject.toml'), 'rb') as f: release = tomllib.load(f)['project']['version']
+version = release
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
@@ -106,6 +82,7 @@ default_role = 'py:obj'
 # Show type hints in description not signature
 napoleon_use_param = True
 napoleon_use_rtype = True
+napoleon_custom_sections = [('Methods', 'params_style')] # a field list, not method directives (autodoc documents the methods)
 
 # -- NBSphinx configuration ---------------------------------------------------
 # https://nbsphinx.readthedocs.io/en/latest/configuration.html

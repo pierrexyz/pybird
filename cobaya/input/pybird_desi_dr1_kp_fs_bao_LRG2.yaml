@@ -1,0 +1,97 @@
+likelihood:
+  pybird.cobaya.PyBirdLikelihood:
+    config_file: 'likelihood_config_v1/LRG2.yaml'
+    input_params: [b1, c2] 
+
+theory:
+  classy: 
+    ignore_obsolete: True
+    # extra_args:
+      # N_ncdm: 1
+      # N_ur: 2.0328
+
+params:
+  logA:
+    prior:
+      min: 2.5
+      max: 3.5
+    proposal: 0.1
+    latex: \log(10^{10} A_\mathrm{s})
+    drop: true
+  As:
+    value: 'lambda logA: 1e-10*np.exp(logA)'
+    latex: A_\mathrm{s}
+  sigma8:
+    latex: \sigma_8
+  ns:
+    prior:
+      min: 0.8
+      max: 1.2
+    proposal: 0.002
+    latex: n_\mathrm{s}
+  H0:
+    prior:
+      min: 50
+      max: 80
+    proposal: 2.
+    latex: H_0
+  omega_b:
+    prior:
+      min: 0.005
+      max: 0.1
+    proposal: 0.0001
+    latex: \Omega_\mathrm{b} h^2
+  omega_cdm:
+    prior:
+      min: 0.090
+      max: 0.150
+    proposal: 0.002
+    latex: \Omega_\mathrm{c} h^2
+  Omega_m:
+    latex: \Omega_\mathrm{m}
+  # m_ncdm:
+  #   value: 0.06
+  #   renames: mnu
+  # YHe:
+  #   latex: Y_\mathrm{P}
+  # Y_p:
+  #   latex: Y_P^\mathrm{BBN}
+  # DHBBN:
+  #   derived: 'lambda DH: 10**5*DH'
+  #   latex: 10^5 \mathrm{D}/\mathrm{H}
+  # tau:
+  #   prior:
+  #     min: 0.01
+  #     max: 0.8
+  #   ref:
+  #     dist: norm
+  #     loc: 0.055
+  #     scale: 0.006
+  #   proposal: 0.003
+  #   latex: \tau_\mathrm{reio}
+  # zrei:
+  #   latex: z_\mathrm{re}
+
+  b1:
+    prior:
+      min: 0.5
+      max: 3.
+    latex: b_1
+  c2:
+    prior:
+      min: -50.
+      max: 50.
+    latex: c_2
+
+sampler:
+  mcmc:
+    max_samples: 1
+    burn_in: 0
+    # covmat: auto
+    # drag: true
+    # oversample_power: 0.4
+    # proposal_scale: 1.9
+    # Rminus1_stop: 0.01
+    # Rminus1_cl_stop: 0.2
+
+output: chains/pybird

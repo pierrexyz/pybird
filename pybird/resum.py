@@ -5,100 +5,44 @@ from fftlog.utils import CoefWindow
 from fftlog.sbt import MPC
 from pybird.common import co
 from pybird.resumfactor import Qa, Qawithhex, Qawithhex20
+from functools import lru_cache
+
+@lru_cache
+def Q_coefficients(NIR, Nl, Nn):
+    """Polynomial coefficients in f, (2, Nl, Nl, Nn, deg + 1), of the bulk coefficients ``Q^{ll'}_{||N-j}(n, f)``, from their closed forms in `pybird.resumfactor` (cached)."""
+    from numpy.polynomial import Polynomial
+    Q_, x = {8: Qa, 16: Qawithhex, 20: Qawithhex20}[NIR], Polynomial([0., 1.])
+    coef = lambda q: q.coef if isinstance(q, Polynomial) else np.array([float(q)])
+    C = [[[[coef(Q_[1 - a][2 * l][2 * lpr][u](x)) for u in range(Nn)] for lpr in range(Nl)] for l in range(Nl)] for a in range(2)]
+    deg = max(len(c) for a in C for l in a for lp in l for c in lp)
+    return np.array([[[[np.pad(c, (0, deg - len(c))) for c in lp] for lp in l] for l in a] for a in C])
 
 class Resum(object):
-    """A class for IR-resummation of the power spectrum and correlation function.
-    
-    The Resum class performs the IR-resummation of the power spectrum by computing
-    the bulk flow effects on the BAO feature. Two resummation schemes are available:
-    
-    1. fullresum (default): FFTLog transforms are performed on the full integrands
-       from s = 0.1 to s = 10000 Mpc/h. This is the more complete treatment.
-    
-    2. optiresum: FFTLog transforms are performed only on the extracted BAO peak
-       (after removing the broadband). The peak is padded with zeros and transforms
-       run from s = 0.1 to s = 1000 Mpc/h. This is computationally faster.
-    
-    Attributes:
-        co (Common): Common parameters shared across calculations.
-        LambdaIR (float): Integral cutoff for IR-filters X and Y.
-            Default is 0.2 for fullresum, but 1.0 works for either scheme.
-        
-        # Correlation function arrays
-        sr (ndarray): Separation array for resummation.
-        sbao (ndarray): Separation array for BAO peak (optiresum).
-        snobao (ndarray): Separation array for broadband (optiresum).
-        
-        # Power spectrum arrays
-        kr (ndarray): Wavenumber array for resummation.
-        k2p (ndarray): Powers of k^2 for IR corrections.
-        
-        # FFTLog settings and objects
-        fftsettings (dict): Settings for IR correction FFTLog.
-        fft (FFTLog): FFTLog engine for IR corrections.
-        M (ndarray): Spherical Bessel transform matrices for IR corrections.
-        kPow (ndarray): k-dependent power terms for IR corrections.
-        
-        Xfftsettings (dict): Settings for IR-filter FFTLog.
-        Xfft (FFTLog): FFTLog engine for IR-filters.
-        XM (ndarray): Spherical Bessel transform matrices for IR-filters.
-        XsPow (ndarray): s-dependent power terms for IR-filters.
-        
-        Cfftsettings (dict): Settings for correlation function FFTLog.
-        Cfft (FFTLog): FFTLog engine for correlation functions.
-        Ml (ndarray): Spherical Bessel transform matrices for correlation functions.
-        sPow (ndarray): s-dependent power terms for correlation functions.
-        
-        # Damping windows
-        dampPs (ndarray): Damping windows for power spectrum.
-        dampCf (ndarray): Damping window for correlation function.
-        
-        # Optimization paths
-        optipath_cf (list): Optimized einsum path for correlation function.
-        optipath_XpYpC (list): Optimized path for XpYp * correlation function.
-        optipath_IRPs (list): Optimized path for IR power spectrum.
-        optipath_k2IRPs (list): Optimized path for k^2 * IR power spectrum.
-    
-    Methods:
-        setXsPow(): Compute s-dependent power terms for IR-filters.
-        setXM(): Compute transform matrices for IR-filters.
-        IRFilters(): Compute the IR-filters X and Y.
-        setkPow(): Compute k-dependent power terms for IR corrections.
-        setM(): Compute transform matrices for IR corrections.
-        
-        IRn(): Compute spherical Bessel transform for IR correction order n.
-        extractBAO(): Extract BAO feature from correlation function.
-        setXpYp(): Compute powers of IR-filters X and Y.
-        makeQ(): Compute bulk flow coefficients Q.
-        
-        setMl(): Compute transform matrices for correlation functions.
-        setsPow(): Compute s-dependent power terms for correlation functions.
-        Ps2Cf(): Transform power spectrum to correlation function.
-        
-        IRCf(): Compute IR corrections in configuration space.
-        IRPs(): Compute IR corrections in Fourier space.
-        PsCf(): Compute both power spectrum and correlation function with IR-resummation.
-        Ps(): Compute power spectrum with IR-resummation.
+    """IR resummation of the power spectrum (and correlation function) multipoles, 2003.07956.
+
+    The IR corrections are spherical Bessel transforms of the correlation function pieces times powers of the IR filters
+    X and Y (eq. (8) of 2003.07956), added for k >= 0.02 h/Mpc (``kr``). Two schemes (``co.optiresum``):
+
+    - full resummation (default): the transforms act on the full correlation function, on ``sr = co.s``;
+    - optimised resummation: only on the BAO peak, 70 < s < 190 Mpc/h (``sr = sbao``), after subtracting the broadband
+      interpolated linearly in s^2 xi across it (`extractBAO`). Faster.
+
+    Key attributes: ``LambdaIR`` (h/Mpc), the Gaussian cutoff of the IR filters; ``Qcoef``, the bulk coefficients
+    as polynomials in f (`Q_coefficients`); ``dampPs`` (3, Nk) and ``dampCf`` (Ns), the windows of `Ps2Cf`: the power
+    spectrum is tapered to zero at k = 0.6, 0.5, 0.4 h/Mpc (l = 0, 2, 4), the correlation function vanishes below s = 70 Mpc/h.
     """
 
-    def __init__(self, LambdaIR=.1, RescaleIR=1., NFFT=192, fft=False, co=co):
-        """Initialize the Resum engine for IR-resummation calculations.
-        
-        Parameters
-        ----------
-        LambdaIR : float, optional
-            Integral cutoff for IR-filters X and Y in Mpc/h, by default 0.1
-        NFFT : int, optional
-            Number of FFT points for transforms, by default 192
-        fft : bool, optional
-            Whether to use O(NFFT logNFFT) FFT instead of O(NFFT x Nk) sum, by default False
-        co : Common, optional
-            Common parameters object, by default co
+    def __init__(self, LambdaIR=.1, NFFT=192, fft=False, co=co):
+        """Set up the FFTLog engines and matrices of the IR filters, the IR corrections and the P to xi transforms.
+
+        ``LambdaIR``: cutoff in h/Mpc of the IR filters, which integrate ``P_lin(k) exp(-k^2/LambdaIR^2) / k^2``
+        (0.1 for the Correlator, full and optimised resummation; `BAOFilters` uses 1). ``NFFT``: points of the
+        IR-correction FFTLog. ``fft``: spherical Bessel transforms by FFT, O(NFFT log NFFT), instead of the O(NFFT Nk) sum.
+        The NNLO (``Pnnlol``) and fNL (``Pfnll``) templates are not resummed, by design.
         """
 
         self.co = co
         self.LambdaIR = LambdaIR
-        self.RescaleIR = RescaleIR
 
         self.is_fft = fft # spherical bessel transform using O(NFFT logNFFT)-FFT instead of O(NFFT x Nk)-sum; not neccessarily faster because of the large-dimension arrays involved here
 
@@ -123,6 +67,7 @@ class Resum(object):
         self.fftsettings = dict(Nmax=NFFT, xmin=.1, xmax=10000., bias=-0.6, window=0.2)
         self.fft = FFTLog(**self.fftsettings)
         self.setM()
+        self.Qcoef = array(Q_coefficients(self.co.NIR, self.co.Nl, self.co.Nn))
         self.setkPow()
 
         self.Xfftsettings = dict(Nmax=32, xmin=1.5e-5, xmax=10., bias=-2.6, window=0.2)
@@ -150,8 +95,8 @@ class Resum(object):
 
         ### To speed-up matrix multiplication:
         def create_einsum_path(N):
-            fake_cf = empty(shape=(N, self.co.Nl, self.sr.shape[0]))
-            fake_XpYp = empty(shape=(2*self.co.NIR, self.sr.shape[0]))
+            fake_cf = zeros(shape=(N, self.co.Nl, self.sr.shape[0]))
+            fake_XpYp = zeros(shape=(2*self.co.NIR, self.sr.shape[0]))
             optipath_cf = einsum_path('l,jls->jls', self.sign_ellp, fake_cf, optimize='optimal')[0]
             optipath_XpYpC = einsum_path('ns,jls->jlns', fake_XpYp, fake_cf, optimize='optimal')[0]
             fake_XpYpC = einsum('ns,jls->jlns', fake_XpYp, fake_cf, optimize=optipath_XpYpC)
@@ -170,22 +115,26 @@ class Resum(object):
         self._optipath_cf, self._optipath_XpYpC, self._optipath_IRPs, self._optipath_k2IRPs = create_einsum_path(14) # with_bias = False
 
     def setXsPow(self):
-        """ Multiply the coefficients with the s's to the powers of the FFTLog to evaluate the IR-filters X and Y. """
+        """ Compute ``XsPow`` (Nfft, Nsr): ``sr`` to the powers -Pow - 3 of the IR-filter FFTLog. """
         self.XsPow = exp(einsum('n,s->ns', -self.Xfft.Pow - 3., log(self.sr)))
 
     def setXM(self):
-        """ Compute the matrices to evaluate the IR-filters X and Y. Called at instantiation. """
+        """ Compute the transform matrices ``XM`` (2, Nfft) of the IR filters (l = 0, 2). """
         # self.XM = empty(shape=(2, self.Xfft.Pow.shape[0]), dtype='complex')
         # for l in range(2): self.XM[l] = MPC(2 * l, -0.5 * self.Xfft.Pow)
         self.XM = array([MPC(2 * l, -0.5 * self.Xfft.Pow) for l in range(2)])
 
-    def IRFilters(self, bird, soffset=1., LambdaIR=None, RescaleIR=None):
-        """ Compute the IR-filters X and Y. """
+    def IRFilters(self, bird=None, kk=None, pk_lin=None, G1=None, soffset=1., LambdaIR=None, RescaleIR=1.):
+        """ IR filters X and Y on ``sr`` (eqs. (6, 7) of 2003.07956), from ``bird`` or from (``kk``, ``pk_lin``, ``G1``).
+
+        With exact time and quintessence the input P_lin is multiplied by G1^2; X0 is measured from its value at
+        s = ``soffset`` (Mpc/h); ``RescaleIR`` rescales X.
+        """
         if LambdaIR is None: LambdaIR = self.LambdaIR
-        if RescaleIR is None: RescaleIR = self.RescaleIR
-        if self.co.exact_time and self.co.quintessence: Pin = bird.G1**2 * bird.Pin
-        else: Pin = bird.Pin
-        Coef = self.Xfft.Coef(bird.kin, Pin * exp(-bird.kin**2 / LambdaIR**2) / bird.kin**2, extrap='padding')
+        if bird is not None: kin, Pin, G1 = bird.kin, 1.*bird.Pin, bird.G1
+        else: kin, Pin = kk, 1.*pk_lin # G1 passed explicitly (bispectrum BAO filters)
+        if self.co.exact_time and self.co.quintessence: Pin *= G1**2
+        Coef = self.Xfft.Coef(kin, Pin * exp(-kin**2 / LambdaIR**2) / kin**2, extrap='padding')
         CoefsPow = einsum('n,ns->ns', Coef, self.XsPow)
         X02 = real(einsum('ns,ln->ls', CoefsPow, self.XM))
         X0offset = real(einsum('n,n->', einsum('n,n->n', Coef, soffset**(-self.Xfft.Pow - 3.)), self.XM[0]))
@@ -196,30 +145,34 @@ class Resum(object):
         #     Y = 2. * bird.D1*bird.D2/bird.D**2 * X02[1]
         # else:
         X = RescaleIR * 2. / 3. * (X02[0] - X02[1])
-        Y = RescaleIR * 2. * X02[1]
+        Y = 2. * X02[1]
         return X, Y
+    
+    def BAOFilters(self, kk, pk_lin, G1=None, l_bao=108.1):
+        """ BAO damping (Sigma^2, delta Sigma^2) for the bispectrum: X and Y with LambdaIR = 1 at the node of ``sr`` nearest to ``l_bao`` (Mpc/h; ``sr`` depends on optiresum). """
+        X0, X2 = self.IRFilters(kk=kk, pk_lin=pk_lin, G1=G1, LambdaIR=1.); i = int(np.argmin(np.abs(np.asarray(self.sr) - l_bao)))
+        Sigma2, deltaSigma2 = .5 * (X0[i] + X2[i]), .5 * X2[i] # X, Y of eqs. (6,7) in 2003.07956: Sigma^2 = int P (1 - j0 + 2 j2) / 6pi^2 (1804.05080), delta Sigma^2 = int P j2 / 2pi^2
+        return Sigma2, deltaSigma2
 
     def setkPow(self):
-        """ Multiply the coefficients with the k's to the powers of the FFTLog to evaluate the IR-corrections. """
+        """ Compute ``kPow`` (Nfft, Nkr): ``kr`` to the powers -Pow - 3 of the IR-correction FFTLog. """
         self.kPow = exp(einsum('n,s->ns', -self.fft.Pow - 3., log(self.kr)))
 
     def setM(self, Nl=3):
-        """ Compute the matrices to evaluate the IR-corrections. Called at instantiation. """
+        """ Compute the transform matrices ``M`` (Nl, Nfft) of the IR corrections, spherical Bessel j_0, j_2, j_4 (times 8 pi^3). """
         # self.M = empty(shape=(Nl, self.fft.Pow.shape[0]), dtype='complex')
         # for l in range(Nl): self.M[l] = 8.*pi**3 * MPC(2 * l, -0.5 * self.fft.Pow)
         self.M = array([8.*pi**3 * MPC(2 * l, -0.5 * self.fft.Pow) for l in range(Nl)])
         
 
     def IRn(self, XpYpC):
-        """ Compute the spherical Bessel transform in the IR correction of order n given [XY]^n """
+        """ Spherical Bessel transform (Na, Nkr) of one IR-correction integrand ``XpYpC`` (powers of X, Y times xi) on ``sr``. """
         Coef = self.fft.Coef(self.sr, XpYpC, extrap='padding')
         CoefkPow = einsum('n,nk->nk', Coef, self.kPow)
         return real(einsum('nk,ln->lk', CoefkPow, self.M[:self.co.Na]))
 
     def extractBAO(self, cf):
-        """ Given a correlation function cf,
-            - if fullresum, return cf
-            - if optiresum, extract the BAO peak """
+        """ Return ``cf`` (full resummation), or its BAO peak on ``sbao`` with the broadband subtracted (optiresum). """
         if self.co.optiresum:
             cfnobao = concatenate([cf[..., :self.idlow], cf[..., self.idhigh:]], axis=-1)
             nobao = interp1d(self.snobao, self.snobao**2 * cfnobao, kind='linear', axis=-1)(self.sbao) * self.sbao**-2
@@ -229,15 +182,13 @@ class Resum(object):
             return cf
 
     def setXpYp(self, bird):
+        """ Powers of the IR filters, (2 NIR, Nsr): X^(p+1) then Y X^p, p = 0, ..., NIR - 1. """
         X, Y = self.IRFilters(bird)
-        Xp = array([X**(p+1) for p in range(self.co.NIR)])
-        XpY = array([Y * X**p for p in range(self.co.NIR)])
-        XpYp = concatenate((Xp, XpY))
-        #return array([item for pair in zip(Xp, XpY + [0]) for item in pair])
-        return XpYp
+        Xp = X ** np.arange(self.co.NIR)[:, None] # X^p, p = 0, ..., NIR - 1
+        return concatenate((X * Xp, Y * Xp)) # (X^(p+1), Y X^p)
 
     def makeQ(self, f):
-        """ Compute the bulk coefficients Q^{ll'}_{||N-j}(n, \alpha, f) """
+        """ Bulk coefficients ``Q^{ll'}_{||N-j}(n, f)``, (2, Nl, Nl, Nn), at growth rate f. """
         # Q = empty(shape=(2, self.co.Nl, self.co.Nl, self.co.Nn))
         # for a in range(2):
         #     for l in range(self.co.Nl):
@@ -247,29 +198,26 @@ class Resum(object):
         #                 elif self.co.NIR == 16: Q[a][l][lpr][u] = Qawithhex[1 - a][2 * l][2 * lpr][u](f)
         #                 elif self.co.NIR == 20: Q[a][l][lpr][u] = Qawithhex20[1 - a][2 * l][2 * lpr][u](f)
         # return Q
-        if self.co.NIR == 8: Q_ = Qa
-        elif self.co.NIR == 16: Q_ = Qawithhex
-        elif self.co.NIR == 20: Q_ = Qawithhex20
-        Q = array([[[[Q_[1 - a][2 * l][2 * lpr][u](f) for u in range(self.co.Nn)] for lpr in range(self.co.Nl)] for l in range(self.co.Nl)] for a in range(2)])
-        return Q
+        return einsum('alpud,d->alpu', self.Qcoef, f ** np.arange(self.Qcoef.shape[-1])) # polynomials in f, coefficients from Q_coefficients
 
     def setMl(self):
-        """ Compute the power spectrum to correlation function spherical Bessel transform matrices. Called at the instantiation. """
+        """ Compute the power spectrum to correlation function transform matrices ``Ml`` (Nl, Nfft). """
         # self.Ml = empty(shape=(self.co.Nl, self.Cfft.Pow.shape[0]), dtype='complex')
         # for l in range(self.co.Nl):
         #     self.Ml[l] = 1j**(2*l) * MPC(2 * l, -0.5 * self.Cfft.Pow)
         self.Ml = array([(-1j)**(2*l) * MPC(2 * l, -0.5 * self.Cfft.Pow) for l in range(self.co.Nl)])
 
     def setsPow(self):
-        """ Multiply the coefficients with the s's to the powers of the FFTLog to evaluate the IR corrections in configuration space. """
+        """ Compute ``sPow`` (Nfft, Ns): ``co.s`` to the powers -Pow - 3 of the P to xi FFTLog. """
         self.sPow = exp(einsum('n,s->ns', -self.Cfft.Pow - 3., log(self.co.s)))
 
     def Ps2Cf(self, P, contractions=['lik,lk->lik','lin,ns,ln->lis']):
-        Coef = self.Cfft.Coef(self.co.k, einsum(contractions[0], P, self.dampPs), extrap='padding')
+        """ Correlation function multipoles on ``co.s`` of the power spectrum multipoles ``P`` on ``co.k``, tapered by ``dampPs`` and ``dampCf``; ``contractions`` adapts the einsum strings to the shape of ``P``. """
+        Coef = self.Cfft.Coef(self.co.k, einsum(contractions[0], P, self.dampPs[:self.co.Nl]), extrap='padding')
         return real(einsum(contractions[1], Coef, self.sPow, self.Ml)) * self.dampCf
 
     def IRCf(self, bird):
-        """ Compute the IR corrections in configuration space by spherical Bessel transforming the IR corrections in Fourier space.  """
+        """ Set the IR corrections in configuration space (``bird.fullIRCf``, or ``fullIRCf11``, ``fullIRCfct``, ``fullIRCfloop``), transforms of the Fourier-space ones. """
         # see bird.setIRPs() for shapes
         if bird.with_bias: bird.fullIRCf = self.Ps2Cf(bird.fullIRPs, contractions=['alk,lk->alk','aln,ns,ln->als'])
         else: 
@@ -278,32 +226,7 @@ class Resum(object):
             bird.fullIRCfloop = self.Ps2Cf(bird.fullIRPsloop)
 
     def PsCf(self, bird, makeIR=True, makeQ=True, setIR=True, setPs=True, setCf=True):
-        """Perform IR-resummation for both power spectrum and correlation function.
-        
-        This is the main method that applies IR-resummation to both the power spectrum
-        and correlation function, handling the bulk flow effects on the BAO feature.
-
-        Parameters
-        ----------
-        bird : Bird
-            Bird object containing the power spectrum and correlation function
-        makeIR : bool, optional
-            Whether to compute IR-resummed power spectrum, by default True
-        makeQ : bool, optional
-            Whether to compute the Q factors, by default True
-        setIR : bool, optional
-            Whether to set IR-resummed components, by default True
-        setPs : bool, optional
-            Whether to set power spectrum components, by default True
-        setCf : bool, optional
-            Whether to set correlation function components, by default True
-            
-        Notes
-        -----
-        This method orchestrates the complete IR-resummation procedure, including
-        computing Q factors, IR filters, and applying resummation to both Fourier
-        and configuration space quantities.
-        """
+        """IR-resum the power spectrum (`Ps`) and, if ``setCf``, the correlation function of ``bird``; the flags skip steps."""
 
         self.Ps(bird, makeIR=makeIR, makeQ=makeQ, setIR=setIR, setPs=setPs)
         if setCf:
@@ -311,31 +234,7 @@ class Resum(object):
             bird.setresumCf()
 
     def Ps(self, bird, makeIR=True, makeQ=True, setIR=True, setPs=True):
-        """Apply IR-resummation to the power spectrum.
-        
-        Computes the IR-resummed power spectrum by applying bulk flow corrections
-        to the BAO feature using the IR-resummation formalism.
-
-        Parameters
-        ----------
-        bird : Bird
-            Bird object containing the power spectrum to be resummed
-        makeIR : bool, optional
-            Whether to compute IR-resummed components, by default True
-        makeQ : bool, optional
-            Whether to compute Q factors for resummation, by default True
-        setIR : bool, optional
-            Whether to set IR components in the bird object, by default True
-        setPs : bool, optional
-            Whether to set final power spectrum components, by default True
-            
-        Notes
-        -----
-        The IR-resummation process involves:
-        1. Computing Q factors from the growth rate
-        2. Computing IR-resummed power spectrum components
-        3. Setting the resummed components in the bird object
-        """
+        """IR-resum the power spectrum of ``bird``: IR corrections (``makeIR``), bulk coefficients ``bird.Q`` (``makeQ``), then ``bird.setIRPs`` (``setIR``) and ``bird.setresumPs`` (``setPs``)."""
 
         if makeIR: self.IRPs(bird)
         if makeQ: bird.Q = self.makeQ(bird.f) #can edit Q here 
@@ -343,6 +242,7 @@ class Resum(object):
         if setPs: bird.setresumPs()
 
     def getIRPs(self, cf, XpYp, optipath_cf=False, optipath_XpYpC=False, optipath_IRPs=False, optipath_k2IRPs=False):
+        """ IR corrections (Nj, Nl, Nn, Nk) of the correlation function pieces ``cf`` (Nj, Nl, Ns), zero below k = 0.02 h/Mpc. """
         # for notation, see eq. (8) of 2003.07956
         cf = einsum('l,jls->jls', self.sign_ellp, self.extractBAO(cf), optimize=optipath_cf)
         XpYpC = einsum('ns,jls->jlns', XpYp, cf, optimize=optipath_XpYpC) #j: (0: lin, 1: loop); l': multipoles; n: IR-exp; s: distance seperation
@@ -359,7 +259,7 @@ class Resum(object):
 
 
     def IRPs(self, bird):
-        """ This is the main method of the class. Compute the IR corrections in Fourier space. """
+        """ Compute the IR corrections in Fourier space: ``bird.IRPs`` (with bias), or ``bird.IRPs11``, ``IRPsct`` (Nl, Nn, Nk) and ``IRPsloop`` (Nl, Nloop, Nn, Nk). """
 
         XpYp = self.setXpYp(bird)
 

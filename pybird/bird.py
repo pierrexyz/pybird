@@ -1,85 +1,42 @@
 from pybird.module import *
 
-from pybird.common import co, mu
-from pybird.greenfunction import GreenFunction
+from pybird.common import co, mu, LOOP35_G1
 
 class Bird(object):
-    """Main class for computing power spectra and correlation functions for biased tracers.
-    
-    The Bird (Biased tracers in redshift space) class computes the power spectrum and 
-    correlation function for biased tracers, given a cosmology and a set of EFT parameters.
-    It implements perturbation theory calculations decomposed by multipoles and bias 
-    parameters, allowing for flexible assembly based on the chosen EFT basis.
-    
-    Attributes:
-        co (Common): Common parameters shared across calculations.
-        with_bias (bool): Whether to include bias parameters in the calculation.
-        eft_basis (str): Basis for the EFT parameters ('eftoflss', 'westcoast', 'eastcoast').
-        with_stoch (bool): Whether to include stochastic terms.
-        with_nnlo_counterterm (bool): Whether to include NNLO counterterms.
-        with_tidal_alignments (bool): Whether to include tidal alignment terms.
-        
-        kin (ndarray): k-array on which the input linear power spectrum is evaluated.
-        Pin (ndarray): Input linear power spectrum.
-        Plin (callable): Interpolated function of the linear power spectrum.
-        P11 (ndarray): Linear power spectrum evaluated on internal k-array.
-        
-        P22 (ndarray): Power spectrum 22-loop terms.
-        P13 (ndarray): Power spectrum 13-loop terms.
-        Ps (ndarray): Power spectrum multipoles (linear, 1-loop, NNLO).
-        
-        C11 (ndarray): Correlation function multipole linear terms.
-        C22l (ndarray): Correlation function multipole 22-loop terms.
-        C13l (ndarray): Correlation function multipole 13-loop terms.
-        Cct (ndarray): Correlation function multipole counter terms.
-        Cf (ndarray): Correlation function multipoles (linear, 1-loop, NNLO).
-        
-        fullPs (ndarray): Full power spectrum multipoles (linear + loop).
-        fullCf (ndarray): Full correlation function multipoles (linear + loop).
-        
-        b11 (ndarray): EFT parameters for linear terms per multipole.
-        b13 (ndarray): EFT parameters for 13-loop terms per multipole.
-        b22 (ndarray): EFT parameters for 22-loop terms per multipole.
-        bct (ndarray): EFT parameters for counter terms per multipole.
-        
-        f (float): Growth rate (for redshift space distortion).
-        DA (float): Angular distance (for AP effect).
-        H (float): Hubble parameter (for AP effect).
-        z (float): Redshift.
-    
-    Methods:
-        setcosmo(): Set cosmological parameters and compute the linear power spectrum.
-        setBias(): Set EFT parameters for different terms and multipoles.
-        setPs(): Set power spectrum multipoles with provided bias parameters.
-        setCf(): Set correlation function multipoles with provided bias parameters.
-        setPsCf(): Set both power spectrum and correlation function multipoles.
-        setfullPs(): Combine linear and loop parts for the full power spectrum.
-        setfullCf(): Combine linear and loop parts for the full correlation function.
-        setPsCfl(): Create multipoles for each term weighted by bias parameters.
-        reducePsCfl(): Regroup terms that share the same EFT parameters.
+    """Power-spectrum (and correlation-function) multipoles of biased tracers in redshift space at one cosmology.
+
+    `with_bias=True`: the bias is known at `compute()`; `setPs`/`setCf` give Ps (2, Nl, Nk) (linear, one loop) and fullPs (Nl, Nk).
+    Otherwise (default in `Correlator`) bias-independent templates are built by `setPsCfl`: P11l (Nl, N11, Nk), Pctl (Nl, Nct, Nk),
+    Ploopl (Nl, Nloop, Nk), Pstl (Nl, Nst, Nk), Pnnlol (Nl, Nnnlo, Nk), Pfnll (Nl, Nshape, 2, Nk) (``C*l`` on `co.s` for the Cf),
+    contracted with the coefficients of `setBias` by `setreducePslb`. Sizes and multipole weights come from `co` (`Common`).
     """
 
-    def __init__(self, cosmology=None, with_bias=True, eft_basis='eftoflss', with_stoch=False, with_nnlo_counterterm=False, co=co, which='full'):
+    def __init__(self, cosmology=None, with_bias=True, eft_basis='eth', with_stoch=False, with_nnlo_counterterm=False, with_fnl=False, fnl_shape=None, co=co, which='full', with_uvsub_tadpole=True, with_nnlo_stoch=False):
 
         self.co = co
         self.with_bias = with_bias
         self.eft_basis = eft_basis
         self.with_stoch = with_stoch
+        self.with_nnlo_stoch = with_nnlo_stoch
         self.with_nnlo_counterterm = with_nnlo_counterterm
+        self.with_uvsub_tadpole = with_uvsub_tadpole
         self.with_tidal_alignments = self.co.with_tidal_alignments
+        self.with_fnl = with_fnl
+        if self.with_fnl: self.fnl_shape = fnl_shape
 
         if cosmology is not None: self.setcosmo(cosmology)
 
-
         self.P22 = empty(shape=(self.co.N22, self.co.Nk))
         self.P13 = empty(shape=(self.co.N13, self.co.Nk))
-        self.Ps = zeros(shape=(3, self.co.Nl, self.co.Nk)) # 3: linear, 1-loop, NNLO
+        if self.with_fnl: self.Ps = zeros(shape=(4, self.co.Nl, self.co.Nk)) # 4: linear, 1-loop, NNLO, fnl
+        else: self.Ps = zeros(shape=(3, self.co.Nl, self.co.Nk)) # 3: linear, 1-loop, NNLO
 
         self.C11 = empty(shape=(self.co.Nl, self.co.Ns))
         self.C22l = empty(shape=(self.co.Nl, self.co.N22, self.co.Ns))
         self.C13l = empty(shape=(self.co.Nl, self.co.N13, self.co.Ns))
         self.Cct = empty(shape=(self.co.Nl, self.co.Ns))
-        self.Cf = zeros(shape=(3, self.co.Nl, self.co.Ns)) # 3: linear, 1-loop, NNLO
+        if self.with_fnl: self.Cf = zeros(shape=(4, self.co.Nl, self.co.Ns)) # 4: linear, 1-loop, NNLO, fnl
+        else: self.Cf = zeros(shape=(3, self.co.Nl, self.co.Ns)) # 3: linear, 1-loop, NNLO
 
         if not with_bias:
             self.Ploopl = empty(shape=(self.co.Nl, self.co.Nloop, self.co.Nk))
@@ -133,26 +90,30 @@ class Bird(object):
             #     self.Cstl[0,1] = -self.co.km**2*exp(-self.co.km * self.co.s) / (4.*pi*self.co.s**2) / self.co.nd
             #     self.Cstl[0,2] = exp(-self.co.km * self.co.s) * (3.+3.*self.co.km*self.co.s+self.co.km**2*self.co.s**2) / (4.*pi*self.co.s**3) / self.co.nd
             # else:
-            self.bst = zeros(shape=(self.co.Nst))
+            self.bst = zeros(shape=(self.co.Nst + 2 * self.with_nnlo_stoch))
             self.Pstl = zeros(shape=(self.co.Nl, self.co.Nst, self.co.Nk))
             if is_jax:
                 self.Pstl = self.Pstl.at[0,0].set(self.co.k**0)
-                if self.eft_basis == "westcoast":
+                if self.eft_basis in ["eth", "westcoast"]:
                     self.Pstl = self.Pstl.at[0,1].set(self.co.k**2) 
-                    self.Pstl = self.Pstl.at[1,2].set(self.co.k**2) 
-                elif self.eft_basis in ["eftoflss", 'eastcoast']:
+                    if self.co.Nl > 1: self.Pstl = self.Pstl.at[1,2].set(self.co.k**2)
+                elif self.eft_basis in ['eftoflss', 'eastcoast', 'pbj']:
                     for i in range(self.co.Nl):
                         self.Pstl = self.Pstl.at[i,1].set(mu[0][2*i] * self.co.k**2)
                         self.Pstl = self.Pstl.at[i,2].set(mu[2][2*i] * self.co.k**2) 
             else: 
                 self.Pstl[0,0] = self.co.k**0 # / self.co.nd
-                if self.eft_basis == "westcoast":
+                if self.eft_basis in ["eth", "westcoast"]:
                     self.Pstl[0,1] = self.co.k**2 # / self.co.km**2 / self.co.nd
-                    self.Pstl[1,2] = self.co.k**2 # / self.co.km**2 / self.co.nd
-                elif self.eft_basis in ["eftoflss", 'eastcoast']:
+                    if self.co.Nl > 1: self.Pstl[1,2] = self.co.k**2 # / self.co.km**2 / self.co.nd
+                elif self.eft_basis in ["eftoflss", 'eastcoast', 'pbj']:
                     for i in range(self.co.Nl):
                         self.Pstl[i,1] = mu[0][2*i] * self.co.k**2 # / self.co.km**2 / self.co.nd
                         self.Pstl[i,2] = mu[2][2*i] * self.co.k**2 # / self.co.km**2 / self.co.nd
+            if self.with_nnlo_stoch:
+                # Keep the hexadecapole for AP and window projection.
+                weights = array([[mu[p][2*i] for p in (2, 4)] for i in range(self.co.Nl)])
+                self.Pstl = concatenate((self.Pstl, weights[..., None] * self.co.k**4), axis=1)
 
         else:
             if self.co.with_cf: self.Cstl = None
@@ -160,8 +121,8 @@ class Bird(object):
 
         if self.with_nnlo_counterterm:
             self.cnnlo = zeros(shape=(self.co.Nl))
-            self.Cnnlo = empty(shape=(self.co.Nl, self.co.Ns))
-            self.Cnnlol = empty(shape=(self.co.Nl, self.co.Nnnlo, self.co.Ns))
+            self.Cnnlo = zeros(shape=(self.co.Nl, self.co.Ns)) # no Cf NNLO template: zero in the IR correction (with_bias = True), as Pnnlol is not IR-resummed
+            self.Cnnlol = zeros(shape=(self.co.Nl, self.co.Nnnlo, self.co.Ns))
             self.Pnnlo = empty(shape=(self.co.Nk))
             self.Pnnlol = empty(shape=(self.co.Nl, self.co.Nnnlo, self.co.Nk))
         else: # this was clashing with redshift_bin: True, because for output: 'bpk', it is the correlation that is first computed, so co.with_cf = True at the instatiation of the bird... need to change that # PZ
@@ -169,16 +130,24 @@ class Bird(object):
             self.Cnnlol = None
             # if self.co.with_cf: self.Cnnlol = None
             # else: self.Pnnlol = None
-    
+        
+        if self.with_fnl:
+            self.cfnl = zeros(shape=(self.co.Nl))
+            self.Cfnl = zeros(shape=(self.co.Nl, self.co.Ns))
+            self.Cfnll = zeros(shape=(self.co.Nl, 2, self.co.Ns))
+            self.Pfnl = zeros(shape=(len(self.fnl_shape), self.co.Nk))
+            self.Pfnll = zeros(shape=(self.co.Nl, 2, self.co.Nk))
+        else:
+            if self.co.with_cf: self.Cfnll = None
+            else: self.Pfnll = None 
 
     def setcosmo(self, cosmo):
+        """Read P_lin (kk, pk_lin, pk_lin_2; P11 = P_lin splined on co.k), f, H, DA, D and the time functions (G1, Y1, G1t, V12t: EdS values unless exact time; D1, D2, f1, f2 for non-equal time) from the cosmology dict"""
 
         self.kin = cosmo["kk"]
         self.Pin = cosmo["pk_lin"]
 
         if self.Pin is not None:
-
-
             self.Plin = interp1d(self.kin, self.Pin, kind='cubic', axis=-1)
             self.P11 = self.Plin(self.co.k)
 
@@ -194,14 +163,25 @@ class Bird(object):
         self.DA = cosmo["DA"]
         self.H = cosmo["H"]
         if self.co.exact_time:
-            if "w0_fld" in cosmo: self.w0 = cosmo["w0_fld"]
-            else: self.w0 = None
-            self.Omega0_m = cosmo["Omega0_m"]
-            self.z = cosmo["z"]
-            self.Y1 = 0.
-            self.G1t = 3/7.
-            self.V12t = 1/7.
-            self.G1 = 1.
+            coefficient_names = ("G1", "Y1", "G1t", "V12t")
+            missing = [name for name in coefficient_names if cosmo.get(name) is None]
+            if missing:
+                raise ValueError(
+                    "Exact-time coefficients must be prepared by Cosmo; missing "
+                    + ", ".join(repr(name) for name in missing)
+                    + "."
+                )
+            self.G1, self.Y1, self.G1t, self.V12t = (
+                cosmo[name] for name in coefficient_names
+            )
+        else:
+            # Einstein-de Sitter time dependence is the standard approximation.
+            # Keep these attributes available because the bispectrum tree engine
+            # consumes them independently of the exact-time option.
+            self.G1 = 1.0
+            self.Y1 = 0.0
+            self.G1t = 3.0 / 7.0
+            self.V12t = 1.0 / 7.0
         if self.co.nonequaltime:
             self.D = cosmo["D"]
             self.D1 = cosmo["D1"]
@@ -210,28 +190,33 @@ class Bird(object):
             self.f2 = cosmo["f2"]
 
     def setBias(self, bias):
-        """ Given an array of EFT parameters, set them among linear, loops and counter terms, and among multipoles
+        """Bias coefficients from the dict `bias` in the basis `eft_basis`.
 
-        Parameters
-        ----------
-        bs : array
-            An array of 7 EFT parameters: b_1, b_2, b_3, b_4, c_{ct}/k_{nl}^2, c_{r,1}/k_{m}^2, c_{r,2}/k_{m}^2
+        with_bias: per multipole b11 (Nl,), b22 (Nl, N22), b13 (Nl, N13), bct (Nl,); templates: b11 (N11,), bct (Nct,), bloop (Nloop,);
+        plus bst (stochastic, divided by nd), cnnlo and cfnl when on. Counterterms are divided by km^2 or kr^2 (except eastcoast and pbj).
+        'eth' (Bb1, Bb2, Bb3, Bb5, Bb8, Bc1-Bc4, Be1, Be2, ce2) is converted to the internal b1-b4, cct, cr1, cr2, ce0, ce1, written back into `bias`.
         """
 
         f = self.f
 
-        if self.co.exact_time:
-            ## EdS: Y1 = 0., G1t = 3/7., V12t = 1/7.
-            G1 = self.G1
-            Y1 = self.Y1
-            G1t = self.G1t
-            V12t = self.V12t
+        if self.co.exact_time: G1, Y1, G1t, V12t = self.G1, self.Y1, self.G1t, self.V12t ## EdS: Y1 = 0., G1t = 3/7., V12t = 1/7.
+        
+        if self.eft_basis == 'eth': 
+            bias.update({
+                'b1': bias['Bb1'], 
+                'b2': bias['Bb2'], 
+                'b3': bias['Bb3'] + 15 * bias['Bb8'], 
+                'b4': bias['Bb5'], 
+                'cct': - bias['Bc1'], 
+                'cr1': f * bias['Bc2'] - 0.5 * f**2 * bias['Bc4'], 
+                'cr2': - 0.5 * f**2 * bias['Bc3'],
+                'ce0': bias['Be1'], 
+                # ETH ce2 multiplies P2(mu) + 1/2 = 3 mu^2 / 2.
+                'ce1': bias['Be2'] + 0.5 * bias['ce2'] * (self.co.km / self.co.kr)**2 })
 
-        b1 = bias["b1"]
-        b2 = bias["b2"]
-        b3 = bias["b3"]
-        b4 = bias["b4"]
-        if self.eft_basis in ["eftoflss", "westcoast"]:
+        b1, b2, b3, b4 = bias["b1"], bias["b2"], bias["b3"], bias["b4"]
+
+        if self.eft_basis in ["eth", "eftoflss", "westcoast"]:
             b5 = bias["cct"] / self.co.km**2
             b6 = bias["cr1"] / self.co.kr**2
             b7 = bias["cr2"] / self.co.kr**2
@@ -239,16 +224,15 @@ class Bird(object):
             ct0 = bias["c0"] - f/3. * bias["c2"] + 3/35. * f**2 * bias["c4"]
             ct2 = bias["c2"] - 6/7. * f * bias["c4"]
             ct4 = bias["c4"]
-        elif self.eft_basis == 'pbj': 
-            ct0 = bias["c0"] 
-            ct2 = bias["c2"] 
-            ct4 = bias["c4"]
+        elif self.eft_basis == 'pbj': ct0, ct2, ct4 = bias["c0"], bias["c2"], bias["c4"] # (2.9) of 2207.14784: -2 (c0 + c2 f mu^2 + c4 f^2 mu^4) k^2 P11
 
         if self.with_stoch:
-            if self.eft_basis in ["eastcoast", 'pbj', "westcoast"]:
-                self.bst = array([bias["ce0"], bias["ce1"] / self.co.km**2, bias["ce2"] / self.co.km**2]) / self.co.nd
+            if self.eft_basis in ["eth", "eastcoast", "pbj", "westcoast"]:
+                self.bst = array([bias["ce0"], bias["ce1"] / self.co.km**2, bias["ce2"] / self.co.kr**2]) / self.co.nd
             elif self.eft_basis == "eftoflss":
-                self.bst = array([bias["ce0"], bias["ce1"] / self.co.km**2, f*bias["ce2"] / self.co.km**2]) / self.co.nd
+                self.bst = array([bias["ce0"], bias["ce1"] / self.co.km**2, f*bias["ce2"] / self.co.kr**2]) / self.co.nd
+            if self.with_nnlo_stoch:
+                self.bst = concatenate((self.bst, array([bias["s42"] / self.co.km**2, bias["s44"] / self.co.kr**2]) / (self.co.kr**2 * self.co.nd))) # k^4 mu^2 / (km^2 kr^2 nd), k^4 mu^4 / (kr^4 nd)
         
         
 
@@ -257,20 +241,22 @@ class Bird(object):
             if self.with_tidal_alignments: bq = bias["bq"]
 
             if self.with_bias: # evaluation with biases specified
+                # fnl
+                if self.with_fnl: self.cfnl = array([[bias["fnl_%s"%fnl_shape] * bias["b1fnl_%s"%fnl_shape] * (b1*mu[0][2*i] + f*mu[2][2*i]) for fnl_shape in self.fnl_shape] for i in range(self.co.Nl)]) # (Nl, Nshape)
                 # cnnlo
                 if self.with_nnlo_counterterm: 
-                    if self.eft_basis in ["eftoflss", "westcoast"]: self.cnnlo = array([0.25 * (b1**2 * bias["cr4"] * mu[4][2*i] + b1 * bias["cr6"] * mu[6][2*i]) / self.co.kr**4 for i in range(self.co.Nl)])
-                    elif self.eft_basis in ["eastcoast", 'pbj']: self.cnnlo = array([- bias["ct"] * f**4 * (b1**2 * mu[4][2*i] + 2. * b1 * f * mu[6][2*i] + f**2 * mu[8][2*i]) for i in range(self.co.Nl)])
+                    if self.eft_basis in ["eth", "eftoflss", "westcoast"]: self.cnnlo = array([0.25 * (b1**2 * bias["cr4"] * mu[4][2*i] + b1 * bias["cr6"] * mu[6][2*i]) / self.co.kr**4 for i in range(self.co.Nl)])
+                    elif self.eft_basis in ["eastcoast", "pbj"]: self.cnnlo = array([- bias["ct"] * f**4 * (b1**2 * mu[4][2*i] + 2. * b1 * f * mu[6][2*i] + f**2 * mu[8][2*i]) for i in range(self.co.Nl)])
                 # b11
                 if self.with_tidal_alignments: self.b11 = array([(b1-bq/3.)**2 * mu[0][2*i] + 2. * (b1-bq/3.) * (f+bq) * mu[2][2*i] + (f+bq)**2 * mu[4][2*i] for i in range(self.co.Nl)])
                 else: self.b11 = array([b1**2 * mu[0][2*i] + 2. * b1 * f * mu[2][2*i] + f**2 * mu[4][2*i] for i in range(self.co.Nl)])
                 # bct
-                if self.eft_basis in ["eftoflss", "westcoast"]: self.bct = array([2. * b1 * (b5 * mu[0][2*i] + b6 * mu[2][2*i] + b7 * mu[4][2*i]) + 2. * f * (b5 * mu[2][2*i] + b6 * mu[4][2*i] + b7 * mu[6][2*i]) for i in range(self.co.Nl)])
-                elif self.eft_basis in ["eastcoast", 'pbj']: self.bct = array([- 2. * (ct0 * mu[0][2*i] + ct2 * f * mu[2][2*i] + ct4 * f**2 * mu[4][2*i]) for i in range(self.co.Nl)])
+                if self.eft_basis in ["eth", "eftoflss", "westcoast"]: self.bct = array([2. * b1 * (b5 * mu[0][2*i] + b6 * mu[2][2*i] + b7 * mu[4][2*i]) + 2. * f * (b5 * mu[2][2*i] + b6 * mu[4][2*i] + b7 * mu[6][2*i]) for i in range(self.co.Nl)])
+                elif self.eft_basis in ["eastcoast", "pbj"]: self.bct = array([- 2. * (ct0 * mu[0][2*i] + ct2 * f * mu[2][2*i] + ct4 * f**2 * mu[4][2*i]) for i in range(self.co.Nl)])
                 # loop, exact_time
                 if self.co.exact_time:
                     self.b22 = array([array([b1**2*G1**2*mu[0][2*i], b1*b2*G1*mu[0][2*i], b1*b4*G1*mu[0][2*i], b2**2*mu[0][2*i], b2*b4*mu[0][2*i], b4**2*mu[0][2*i], b1**2*f*G1*mu[2][2*i], b1*b2*f*mu[2][2*i], b1*b4*f*mu[2][2*i], b1*f*G1**2*mu[2][2*i], b2*f*G1*mu[2][2*i], b4*f*G1*mu[2][2*i], b1**2*f**2*mu[2][2*i], b1**2*f**2*mu[4][2*i], b1*f**2*G1*mu[2][2*i], b1*f**2*G1*mu[4][2*i], b2*f**2*mu[2][2*i], b2*f**2*mu[4][2*i], b4*f**2*mu[2][2*i], b4*f**2*mu[4][2*i], f**2*G1**2*mu[4][2*i], b1*f**3*mu[4][2*i], b1*f**3*mu[6][2*i], f**3*G1*mu[4][2*i], f**3*G1*mu[6][2*i], f**4*mu[4][2*i], f**4*mu[6][2*i], f**4*mu[8][2*i], b1*f*G1*G1t*mu[2][2*i], b2*f*G1t*mu[2][2*i], b4*f*G1t*mu[2][2*i], b1*f**2*G1t*mu[4][2*i], f**2*G1*G1t*mu[4][2*i], f**3*G1t*mu[4][2*i], f**3*G1t*mu[6][2*i], f**2*G1t**2*mu[4][2*i]]) for i in range(self.co.Nl)])
-                    if self.co.with_uvmatch: self.b13 = array([array([b1**2*G1**2*mu[0][2*i], b1*b3*mu[0][2*i], b1*f*G1**2*mu[2][2*i], b3*f*mu[2][2*i], f**2*G1**2*mu[4][2*i], b1**2*Y1*mu[0][2*i], b1*f*mu[2][2*i]*Y1, f**2*mu[4][2*i]*Y1, b1**2*f*G1t*mu[2][2*i], b1*f**2*G1t*mu[2][2*i], b1*f**2*G1t*mu[4][2*i], f**3*G1t*mu[4][2*i], f**3*G1t*mu[6][2*i], b1*f*mu[2][2*i]*V12t, f**2*mu[4][2*i]*V12t, b1**2 * f * mu[2][2*i], b1**2 * f**2 * mu[2][2*i], b1 * f**2 * mu[4][2*i], b1 * f**3 * mu[4][2*i], f**3 * mu[6][2*i], f**4 * mu[6][2*i]]) for i in range(self.co.Nl)])
+                    if self.co.with_uvmatch_k2: self.b13 = array([array([b1**2*G1**2*mu[0][2*i], b1*b3*mu[0][2*i], b1*f*G1**2*mu[2][2*i], b3*f*mu[2][2*i], f**2*G1**2*mu[4][2*i], b1**2*Y1*mu[0][2*i], b1*f*mu[2][2*i]*Y1, f**2*mu[4][2*i]*Y1, b1**2*f*G1t*mu[2][2*i], b1*f**2*G1t*mu[2][2*i], b1*f**2*G1t*mu[4][2*i], f**3*G1t*mu[4][2*i], f**3*G1t*mu[6][2*i], b1*f*mu[2][2*i]*V12t, f**2*mu[4][2*i]*V12t, b1**2 * f * mu[2][2*i], b1**2 * f**2 * mu[2][2*i], b1 * f**2 * mu[4][2*i], b1 * f**3 * mu[4][2*i], f**3 * mu[6][2*i], f**4 * mu[6][2*i]]) for i in range(self.co.Nl)])
                     else: self.b13 = array([array([b1**2*G1**2*mu[0][2*i], b1*b3*mu[0][2*i], b1*f*G1**2*mu[2][2*i], b3*f*mu[2][2*i], f**2*G1**2*mu[4][2*i], b1**2*Y1*mu[0][2*i], b1*f*mu[2][2*i]*Y1, f**2*mu[4][2*i]*Y1, b1**2*f*G1t*mu[2][2*i], b1*f**2*G1t*mu[2][2*i], b1*f**2*G1t*mu[4][2*i], f**3*G1t*mu[4][2*i], f**3*G1t*mu[6][2*i], b1*f*mu[2][2*i]*V12t, f**2*mu[4][2*i]*V12t]) for i in range(self.co.Nl)])
                 # loop, tidal_alignments (when not exact_time)
                 elif self.with_tidal_alignments:
@@ -279,25 +265,27 @@ class Bird(object):
                 # loop, EdS (no tidal_alignments, not exact_time)
                 else:
                     self.b22 = array([array([b1**2 * mu[0][2*i], b1 * b2 * mu[0][2*i], b1 * b4 * mu[0][2*i], b2**2 * mu[0][2*i], b2 * b4 * mu[0][2*i], b4**2 * mu[0][2*i], b1**2 * f * mu[2][2*i], b1 * b2 * f * mu[2][2*i], b1 * b4 * f * mu[2][2*i], b1 * f * mu[2][2*i], b2 * f * mu[2][2*i], b4 * f * mu[2][2*i], b1**2 * f**2 * mu[2][2*i], b1**2 * f**2 * mu[4][2*i], b1 * f**2 * mu[2][2*i], b1 * f**2 * mu[4][2*i], b2 * f**2 * mu[2][2*i], b2 * f**2 * mu[4][2*i], b4 * f**2 * mu[2][2*i], b4 * f**2 * mu[4][2*i], f**2 * mu[4][2*i], b1 * f**3 * mu[4][2*i], b1 * f**3 * mu[6][2*i], f**3 * mu[4][2*i], f**3 * mu[6][2*i], f**4 * mu[4][2*i], f**4 * mu[6][2*i], f**4 * mu[8][2*i]]) for i in range(self.co.Nl)])
-                    if self.co.with_uvmatch: self.b13 = array([array([b1**2 * mu[0][2*i], b1 * b3 * mu[0][2*i], b1**2 * f * mu[2][2*i], b1 * f * mu[2][2*i], b3 * f * mu[2][2*i], b1 * f**2 * mu[2][2*i], b1 * f**2 * mu[4][2*i], f**2 * mu[4][2*i], f**3 * mu[4][2*i], f**3 * mu[6][2*i], b1**2 * f**2 * mu[2][2*i], b1 * f**3 * mu[4][2*i], f**4 * mu[6][2*i]]) for i in range(self.co.Nl)])
+                    if self.co.with_uvmatch_k2: self.b13 = array([array([b1**2 * mu[0][2*i], b1 * b3 * mu[0][2*i], b1**2 * f * mu[2][2*i], b1 * f * mu[2][2*i], b3 * f * mu[2][2*i], b1 * f**2 * mu[2][2*i], b1 * f**2 * mu[4][2*i], f**2 * mu[4][2*i], f**3 * mu[4][2*i], f**3 * mu[6][2*i], b1**2 * f**2 * mu[2][2*i], b1 * f**3 * mu[4][2*i], f**4 * mu[6][2*i]]) for i in range(self.co.Nl)])
                     else: self.b13 = array([array([b1**2 * mu[0][2*i], b1 * b3 * mu[0][2*i], b1**2 * f * mu[2][2*i], b1 * f * mu[2][2*i], b3 * f * mu[2][2*i], b1 * f**2 * mu[2][2*i], b1 * f**2 * mu[4][2*i], f**2 * mu[4][2*i], f**3 * mu[4][2*i], f**3 * mu[6][2*i]]) for i in range(self.co.Nl)])
             else: # evaluation with biases unspecified
                 if self.with_nnlo_counterterm:
-                    if self.eft_basis in ["eftoflss", "westcoast"]: self.cnnlo = 0.25 * array([b1**2 * bias["cr4"], b1 * bias["cr6"]]) / self.co.kr**4
-                    elif self.eft_basis in ["eastcoast", 'pbj']: self.cnnlo = - bias["ct"] * f**4 * array([b1**2, 2. * b1 * f, f**2])   # these are not divided by kr^4 according to eastcoast definition; the prior is adjusted accordingly
+                    if self.eft_basis in ["eth", "eftoflss", "westcoast"]: self.cnnlo = 0.25 * array([b1**2 * bias["cr4"], b1 * bias["cr6"]]) / self.co.kr**4
+                    elif self.eft_basis in ["eastcoast", "pbj"]: self.cnnlo = - bias["ct"] * f**4 * array([b1**2, 2. * b1 * f, f**2])   # these are not divided by kr^4 according to eastcoast definition; the prior is adjusted accordingly
+                if self.with_fnl: self.cfnl = array([bias["fnl_%s"%fnl_shape] * bias["b1fnl_%s"%fnl_shape] * array([b1, f]) for fnl_shape in self.fnl_shape])
                 if self.with_tidal_alignments: self.b11 = array([(b1-bq/3.)**2, 2. * (b1-bq/3.) * (f+bq), (f+bq)**2])
                 else: self.b11 = array([b1**2, 2. * b1 * f, f**2])
-                if self.eft_basis in ["eftoflss", "westcoast"]: self.bct = array([2. * b1 * b5, 2. * b1 * b6, 2. * b1 * b7, 2. * f * b5, 2. * f * b6, 2. * f * b7])
-                elif self.eft_basis in ["eastcoast", 'pbj']: self.bct = - 2. * array([ct0, f * ct2, f**2 * ct4]) # these are not divided by km^2 or kr^2 according to eastcoast definition; the prior is adjusted accordingly
+                if self.eft_basis in ["eth", "eftoflss", "westcoast"]: self.bct = array([2. * b1 * b5, 2. * b1 * b6, 2. * b1 * b7, 2. * f * b5, 2. * f * b6, 2. * f * b7])
+                elif self.eft_basis in ["eastcoast", "pbj"]: self.bct = - 2. * array([ct0, f * ct2, f**2 * ct4]) # these are not divided by km^2 or kr^2 according to eastcoast definition; the prior is adjusted accordingly
                 if self.co.Nloop == 12: self.bloop = array([1., b1, b2, b3, b4, b1 * b1, b1 * b2, b1 * b3, b1 * b4, b2 * b2, b2 * b4, b4 * b4])
                 elif self.co.Nloop == 22: self.bloop = array([f**2, f**3, f**4, b1*f, b1*f**2, b1*f**3, b2*f, b2*f**2, b3*f, b4*f, b4*f**2, b1**2, b1**2*f, b1**2*f**2, b1*b2, b1*b2*f, b1*b3, b1*b4, b1*b4*f, b2**2, b2*b4, b4**2])
-                elif self.co.Nloop == 35: self.bloop = array([f**2, f**2*G1t, f**2*G1t**2, f**2*Y1, f**2*V12t, f**3, f**3*G1t, f**4, b1*f, b1*f*G1t, b1*f*Y1, b1*f*V12t, b1*f**2, b1*f**2*G1t, b1*f**3, b2*f, b2*f*G1t, b2*f**2, b3*f, b4*f, b4*f*G1t, b4*f**2, b1**2, b1**2*Y1, b1**2*f, b1**2*f*G1t, b1**2*f**2, b1*b2, b1*b2*f, b1*b3, b1*b4, b1*b4*f, b2**2, b2*b4, b4**2])
+                elif self.co.Nloop == 35: self.bloop = array([f**2, f**2*G1t, f**2*G1t**2, f**2*Y1, f**2*V12t, f**3, f**3*G1t, f**4, b1*f, b1*f*G1t, b1*f*Y1, b1*f*V12t, b1*f**2, b1*f**2*G1t, b1*f**3, b2*f, b2*f*G1t, b2*f**2, b3*f, b4*f, b4*f*G1t, b4*f**2, b1**2, b1**2*Y1, b1**2*f, b1**2*f*G1t, b1**2*f**2, b1*b2, b1*b2*f, b1*b3, b1*b4, b1*b4*f, b2**2, b2*b4, b4**2]) * G1**array(LOOP35_G1) # G1 (clustering quintessence) outside the templates, as f, G1t, Y1, V12t
                 elif self.co.Nloop == self.co.N22+self.co.N13: self.bloop = array([
                     b1**2, b1 * b2, b1 * b4, b2**2, b2 * b4, b4**2,
                     b1**2 * f, b1 * b2 * f, b1 * b4 * f, b1 * f, b2 * f, b4 * f,
-                    b1**2 * f**2, b1**2 *f**2, b1 * f**2, b2 * f**2, b2 * f**2, b2 * f**2, b4 * f**2, b4 * f**2, f**2,
+                    b1**2 * f**2, b1**2 *f**2, b1 * f**2, b1 * f**2, b2 * f**2, b2 * f**2, b4 * f**2, b4 * f**2, f**2,
                     b1 * f**3, b1 * f**3, f**3, f**3, f**4, f**4, f**4,
-                    b1**2, b1 * b3, b1**2 * f, b1 * f, b3 * f, b1 * f**2, b1 * f**2, f**2, f**3, f**3])
+                    b1**2, b1 * b3, b1**2 * f, b1 * f, b3 * f, b1 * f**2, b1 * f**2, f**2, f**3, f**3]
+                    + ([b1**2 * f**2, b1 * f**3, f**4] if self.co.with_uvmatch_k2 else [])) # 13-loop UV-matching terms, as in b13
                 elif self.co.Nloop == 18: self.bloop = array([1., b1, b2, b3, b4, b1 * b1, b1 * b2, b1 * b3, b1 * b4, b2 * b2, b2 * b4, b4 * b4, bq, bq * bq, bq * b1, bq * b2, bq * b3, bq * b4]) # with_tidal_alignements
 
         else: # halo-matter
@@ -319,70 +307,61 @@ class Bird(object):
                 if self.co.Nloop == 5: self.bloop = array([1., b1, b2, b3, b4])
 
     def setPs(self, bs=None, setfull=True):
-        """ For option: which='full'. Given an array of EFT parameters, multiplies them accordingly to the power spectrum multipole terms and adds the resulting terms together per loop order
+        """with_bias: Ps (2, Nl, Nk) = (linear [+ fNL], loop + counterterms [+ stochastic, NNLO]) for the bias dict `bs` (setBias if given), fullPs if `setfull`.
 
-        Parameters
-        ----------
-        bs : array
-            An array of 7 EFT parameters: b_1, b_2, b_3, b_4, c_{ct}/k_{nl}^2, c_{r,1}/k_{m}^2, c_{r,2}/k_{m}^2
+        With `with_uvsub_tadpole`, the one-loop part at the first stable k (co.id_kstable) is subtracted (the constant P22 tadpole).
         """
         if bs is not None: self.setBias(bs)
         self.Ps = [None] * 2
         self.Ps[0] = einsum('l,x->lx', self.b11, self.P11)
         self.Ps[1] = einsum('lb,bx->lx', self.b22, self.P22) + einsum('lb,bx->lx', self.b13, self.P13) + einsum('l,x,x->lx', self.bct, self.co.k**2, self.P11) 
-        Ps1_k_at_0 = einsum('lb,b->l', self.b22, self.P22[:, self.co.id_kstable]) + einsum('lb,b->l', self.b13, self.P13[:, self.co.id_kstable]) + self.bct * self.co.k[self.co.id_kstable]**2 * self.P11[self.co.id_kstable] # self.co.id_kstable = 0 if kmin = 0.001 (default), = 1 if kmin < 0.001 (option)
-        Ps1_k_at_0 = tile(Ps1_k_at_0, (self.co.Nk,1)).T
-        self.Ps[1] -= Ps1_k_at_0 # setting loop = 0 at k ~ 0 
+        if self.with_uvsub_tadpole:
+            P22_tadpole = einsum('lb,b->l', self.b22, self.P22[:, self.co.id_kstable]) + einsum('lb,b->l', self.b13, self.P13[:, self.co.id_kstable]) + self.bct * self.co.k[self.co.id_kstable]**2 * self.P11[self.co.id_kstable] # evaluated at the first numerically stable k
+            self.Ps[1] -= tile(P22_tadpole, (self.co.Nk,1)).T
         if self.with_stoch: self.Ps[1] += einsum('b,lbx->lx', self.bst, self.Pstl)
         if self.with_nnlo_counterterm: self.Ps[1] += einsum('l,x->lx', self.cnnlo, self.Pnnlo)
+        if self.with_fnl: self.Ps[0] += einsum('lj,jx->lx', self.cfnl, self.Pfnl) # j is indexing fnl shapes
         self.Ps = array(self.Ps)
         if setfull: self.setfullPs()
 
     def setCf(self, bs=None, setfull=True):
-        """ For option: which='full'. Given an array of EFT parameters, multiply them accordingly to the correlation function multipole terms
-
-        Parameters
-        ----------
-        bs : array
-            An array of 7 EFT parameters: b_1, b_2, b_3, b_4, c_{ct}/k_{nl}^2, c_{r,1}/k_{m}^2, c_{r,2}/k_{m}^2
-        """
+        """with_bias: Cf (2, Nl, Ns) = (linear [+ fNL], loop + counterterms [+ NNLO]; no stochastic term) for the bias dict `bs`, fullCf if `setfull`"""
         if bs is not None: self.setBias(bs)
         self.Cf = [None] * 2
         self.Cf[0] = einsum('l,lx->lx', self.b11, self.C11)
         self.Cf[1] = einsum('lb,lbx->lx', self.b22, self.C22l) + einsum('lb,lbx->lx', self.b13, self.C13l) + einsum('l,lx->lx', self.bct, self.Cct)
         # if self.with_stoch: self.Cf[1] += einsum('b,lbx->lx', self.bst, self.Cstl) # no stochastic term for Cf
         if self.with_nnlo_counterterm: self.Cf[1] += einsum('l,lx->lx', self.cnnlo, self.Cnnlo)
+        if self.with_fnl: self.Cf[0] += einsum('lj,lx->lx', self.cfnl, self.Cfnl) # Cfnl is never filled (no fNL in Cf): zero
         self.Cf = array(self.Cf)
         if setfull: self.setfullCf()
 
     def setPsCf(self, bs, setfull=True):
-        """ For option: which='full'. Given an array of EFT parameters, multiply them accordingly to the power spectrum and correlation function multipole terms
-
-        Parameters
-        ----------
-        bs : array
-            An array of 7 EFT parameters: b_1, b_2, b_3, b_4, c_{ct}/k_{nl}^2, c_{r,1}/k_{m}^2, c_{r,2}/k_{m}^2
-        """
+        """with_bias: setBias(bs), then setPs and setCf"""
         self.setBias(bs)
         self.setPs(setfull=setfull)
         self.setCf(setfull=setfull)
 
     def setfullPs(self):
-        """ For option: which='full'. Adds together the linear and the loop parts to get the full power spectrum multipoles """
+        """fullPs (Nl, Nk): sum of Ps over the perturbative orders"""
         self.fullPs = sum(self.Ps, axis=0)
 
     def setfullCf(self):
-        """ For option: which='full'. Adds together the linear and the loop parts to get the full correlation function multipoles """
+        """fullCf (Nl, Ns): sum of Cf over the perturbative orders"""
         self.fullCf = sum(self.Cf, axis=0)
 
     def setPsCfl(self, with_loop_and_cf=True):
-        """ For option: which='all'. Creates multipoles for each term weighted accordingly """
+        """Templates: multipoles P11l, Pctl (k^2 P11), Pnnlol, Pfnll from the mu weights of `co`; with `with_loop_and_cf` also P22l, P13l and the Cf ones, regrouped by reducePsCfl"""
         self.P11l = einsum('x,ln->lnx', self.P11, self.co.l11)
         self.Pctl = einsum('x,x,ln->lnx', self.co.k**2, self.P11, self.co.lct)
 
         if self.with_nnlo_counterterm:
             self.Pnnlol = einsum('x,ln->lnx', self.Pnnlo, self.co.lnnlo)
             self.Cnnlol = einsum('lx,ln->lnx', self.Cnnlo, self.co.lnnlo)
+        
+        if self.with_fnl:
+            self.Pfnll = einsum('jx,ln->ljnx', self.Pfnl, self.co.lfnl) # j indexes the fnl shapes
+            self.Cfnll = einsum('lx,ln->lnx', self.Cfnl, self.co.lfnl)
 
         if with_loop_and_cf:
             self.P22l = einsum('nx,ln->lnx', self.P22, self.co.l22)
@@ -396,7 +375,7 @@ class Bird(object):
         return
 
     def reducePsCfl(self):
-        """ For option: which='all'. Regroups terms that share the same EFT parameter(s) (more generally, the same time functions) """
+        """Templates: regroup P22l, P13l (C22l, C13l) into Ploopl (Nl, Nloop, Nk) (Cloopl) by bias monomial (Nloop layouts of `Common`), then subtract the tadpole if `with_uvsub_tadpole`"""
         if is_jax: ### jax 
             if self.co.halohalo:
 
@@ -442,7 +421,7 @@ class Bird(object):
                         self.Cloopl = self.Cloopl.at[:, 10].set(self.C22l[:, 4])  # *b2*b4
                         self.Cloopl = self.Cloopl.at[:, 11].set(self.C22l[:, 5])  # *b4*b4
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl = self.Ploopl.at[:, 0].add(f1**4 * self.P13l[:, -1] + f1**3 * self.P13l[:, -2]) # *1
                             self.Ploopl = self.Ploopl.at[:, 1].add(f1**3 * self.P13l[:, -3] + f1**2 * self.P13l[:, -4]) # *b1
                             self.Ploopl = self.Ploopl.at[:, 5].add(f1**2 * self.P13l[:, -5] + f1 * self.P13l[:, -6]) # *b1*b1
@@ -524,7 +503,7 @@ class Bird(object):
                         self.Cloopl = self.Cloopl.at[:, 33].set(self.C22l[:, 4])     # *b2*b4
                         self.Cloopl = self.Cloopl.at[:, 34].set(self.C22l[:, 5])     # *b4^2
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl = self.Ploopl.at[:, 7].add(self.P13l[:, -1]) # *f^4
                             self.Ploopl = self.Ploopl.at[:, 5].add(self.P13l[:, -2]) # *f^3
                             self.Ploopl = self.Ploopl.at[:, 14].add(self.P13l[:, -3]) # *b1*f^3
@@ -533,7 +512,7 @@ class Bird(object):
                             self.Ploopl = self.Ploopl.at[:, 24].add(self.P13l[:, -6]) # *b1*b1*f
 
                             self.Cloopl = self.Cloopl.at[:, 7].add(self.C13l[:, -1]) # *f^4
-                            self.Cloopl = self.Ploopl.at[:, 5].add(self.C13l[:, -2]) # *f^3
+                            self.Cloopl = self.Cloopl.at[:, 5].add(self.C13l[:, -2]) # *f^3
                             self.Cloopl = self.Cloopl.at[:, 14].add(self.C13l[:, -3]) # *b1*f^3
                             self.Cloopl = self.Cloopl.at[:, 12].add(self.C13l[:, -4]) # *b1*f^2
                             self.Cloopl = self.Cloopl.at[:, 26].add(self.C13l[:, -5]) # *b1*b1*f^2
@@ -569,7 +548,7 @@ class Bird(object):
                         self.Cloopl = self.Cloopl.at[:, 10].set(self.C22l[:, 4])  # *b2*b4
                         self.Cloopl = self.Cloopl.at[:, 11].set(self.C22l[:, 5])  # *b4*b4
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl = self.Ploopl.at[:, 0].add(f1**4 * self.P13l[:, -1]) # *1
                             self.Ploopl = self.Ploopl.at[:, 1].add(f1**3 * self.P13l[:, -2]) # *b1
                             self.Ploopl = self.Ploopl.at[:, 5].add(f1**2 * self.P13l[:, -3]) # *b1*b1
@@ -625,7 +604,7 @@ class Bird(object):
                         self.Cloopl = self.Cloopl.at[:, 20].set(self.C22l[:, 4])  # *b2*b4
                         self.Cloopl = self.Cloopl.at[:, 21].set(self.C22l[:, 5])  # *b4*b4
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl = self.Ploopl.at[:, 2].add(self.P13l[:, -1]) # *f^4
                             self.Ploopl = self.Ploopl.at[:, 5].add(self.P13l[:, -2]) # *b1*f^3
                             self.Ploopl = self.Ploopl.at[:, 13].add(self.P13l[:, -3]) # *b1*b1*f^2
@@ -750,7 +729,7 @@ class Bird(object):
                         self.Cloopl[:, 10] = self.C22l[:, 4]  # *b2*b4
                         self.Cloopl[:, 11] = self.C22l[:, 5]  # *b4*b4
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl[:, 0] += f1**4 * self.P13l[:, -1] + f1**3 * self.P13l[:, -2] # *1
                             self.Ploopl[:, 1] += f1**3 * self.P13l[:, -3] + f1**2 * self.P13l[:, -4] # *b1
                             self.Ploopl[:, 5] += f1**2 * self.P13l[:, -5] + f1 * self.P13l[:, -6] # *b1*b1
@@ -832,7 +811,7 @@ class Bird(object):
                         self.Cloopl[:, 33] = self.C22l[:, 4]     # *b2*b4
                         self.Cloopl[:, 34] = self.C22l[:, 5]     # *b4^2
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl[:, 7] += self.P13l[:, -1] # *f^4
                             self.Ploopl[:, 5] += self.P13l[:, -2] # *f^3
                             self.Ploopl[:, 14] += self.P13l[:, -3] # *b1*f^3
@@ -877,7 +856,7 @@ class Bird(object):
                         self.Cloopl[:, 10] = self.C22l[:, 4]  # *b2*b4
                         self.Cloopl[:, 11] = self.C22l[:, 5]  # *b4*b4
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl[:, 0] += f1**4 * self.P13l[:, -1] # *1
                             self.Ploopl[:, 1] += f1**3 * self.P13l[:, -2] # *b1
                             self.Ploopl[:, 5] += f1**2 * self.P13l[:, -3] # *b1*b1
@@ -950,7 +929,7 @@ class Bird(object):
                         self.Cloopl[:, 20] = self.C22l[:, 4]  # *b2*b4
                         self.Cloopl[:, 21] = self.C22l[:, 5]  # *b4*b4
 
-                        if self.co.with_uvmatch or self.co.with_irmatch:
+                        if self.co.with_uvmatch_k2:
                             self.Ploopl[:, 2] += self.P13l[:, -1] # *f^4
                             self.Ploopl[:, 5] += self.P13l[:, -2] # *b1*f^3
                             self.Ploopl[:, 13] += self.P13l[:, -3] # *b1*b1*f^2
@@ -1030,10 +1009,11 @@ class Bird(object):
                     pass
 
 
-        self.subtractShotNoise()
+        if self.with_uvsub_tadpole: self.subtract_P22_tadpole()
 
 
     def reducePsCflf(self): # depreciated
+        """Deprecated: fold the powers of f of the Nloop = 22 layout into Plooplf (Nloop = 12 layout)"""
         f = self.f
 
         self.Plooplf[:, 0] = f**2 * self.Ploopl[:, 0] + f**3 * self.Ploopl[:, 1] + f**4 * self.Ploopl[:, 2] # *1
@@ -1050,15 +1030,12 @@ class Bird(object):
         self.Plooplf[:, 11] = self.Ploopl[:, 21]                                                            # *b4*b4
 
     def setreducePslb(self, bs, what="full"):
-        """ For option: which='all'. Given an array of EFT parameters, multiply them accordingly to the power spectrum multipole regrouped terms and adds the resulting terms together per loop order.
+        """Templates: contract them with the coefficients of setBias(bs) into Ps (2, Nl, Nk) and fullPs.
 
-        Parameters
-        ----------
-        bs : array
-            An array of 7 EFT parameters: b_1, b_2, b_3, b_4, c_{ct}/k_{nl}^2, c_{r,1}/k_{m}^2, c_{r,2}/k_{m}^2
+        `what`: 'full', 'linear' (linear only) or '1loop' (loop, counterterms and stochastic terms; no NNLO or fNL).
         """
 
-        # PZ: we can change all this function by a sum of all the terms that are asked (instead of calling setfullPs() and constructing an intermediate array that is useless)        
+        # PZ: we can change all this function by a sum of all the terms that are asked (instead of calling setfullPs() and constructing an intermediate array that is useless)
         self.setBias(bs)
         self.Ps = [None] * 2
 
@@ -1067,7 +1044,7 @@ class Bird(object):
             self.Ps[1] = einsum('b,lbx->lx', self.bloop, self.Ploopl) + einsum('b,lbx->lx', self.bct, self.Pctl)
             if self.with_stoch: self.Ps[1] += einsum('b,lbx->lx', self.bst, self.Pstl)
             if self.with_nnlo_counterterm: self.Ps[1] += einsum('b,lbx->lx', self.cnnlo, self.Pnnlol)
-
+            if self.with_fnl: self.Ps[0] += einsum('jb,ljbx->lx', self.cfnl, self.Pfnll) 
         elif "linear" in what: 
             self.Ps[0] = einsum('b,lbx->lx', self.b11, self.P11l)
             self.Ps[1] = zeros_like(self.Ps[0])
@@ -1079,30 +1056,24 @@ class Bird(object):
         self.setfullPs()
 
     def setreduceCflb(self, bs, what="full"):
-        """ For option: which='all'. Given an array of EFT parameters, multiply them accordingly to the correlation multipole regrouped terms and adds the resulting terms together per loop order.
-
-        Parameters
-        ----------
-        bs : array
-            An array of 7 EFT parameters: b_1, b_2, b_3, b_4, c_{ct}/k_{nl}^2, c_{r,1}/k_{m}^2, c_{r,2}/k_{m}^2
-        """
+        """Templates: contract the Cf templates with the coefficients of setBias(bs) into Cf (2, Nl, Ns) and fullCf (`what` is unused)"""
         self.setBias(bs)
         self.Cf = [None] * 2
         self.Cf[0] = einsum('b,lbx->lx', self.b11, self.C11l)
         self.Cf[1] = einsum('b,lbx->lx', self.bloop, self.Cloopl) + einsum('b,lbx->lx', self.bct, self.Cctl)
         if self.with_stoch: self.Cf[1] += einsum('b,lbx->lx', self.bst, self.Cstl)
-        if self.with_nnlo_counterterm: self.Cf[1] = einsum('b,lbx->lx', self.cnnlo, self.Cnnlol)
+        if self.with_nnlo_counterterm: self.Cf[1] += einsum('b,lbx->lx', self.cnnlo, self.Cnnlol)
+        if self.with_fnl: self.Cf[0] += einsum('b,lbx->lx', self.cfnl, self.Cfnll)
         self.Cf = array(self.Cf)
         self.setfullCf()
 
-    def subtractShotNoise(self):
-        """ For option: which='all'. Subtract the constant stochastic term from the (22-)loop """
+    def subtract_P22_tadpole(self):
+        """Templates: subtract from each loop template its value at the first stable k (co.id_kstable), the constant P22 tadpole"""
         for l in range(self.co.Nl):
             for n in range(self.co.Nloop):
-                # pass
-                shotnoise = self.Ploopl[l, n, self.co.id_kstable] # self.co.id_kstable = 0 if kmin = 0.001 (default), = 1 if kmin < 0.001 (option)
-                if is_jax: self.Ploopl = self.Ploopl.at[l, n].add(-shotnoise)
-                else: self.Ploopl[l, n] -= shotnoise
+                tadpole = self.Ploopl[l, n, self.co.id_kstable]
+                if is_jax: self.Ploopl = self.Ploopl.at[l, n].add(-tadpole)
+                else: self.Ploopl[l, n] -= tadpole
 
     # def formatTaylor(self):
     #     """ An auxiliary to pipe PyBird with TBird: puts Bird(object) power spectrum multipole terms into the right shape for TBird """
@@ -1117,38 +1088,48 @@ class Bird(object):
     #     return Plin, Ploop
 
     def concatenate(self):
-        """For Taylor expansion of the theory prediction: concatenate in 1D vector"""
+        """Taylor expansion: (f, H, DA) and the templates (Pk: P11l, Pctl, Ploopl [, Pfnll, Pstl, Pnnlol]; Cf: C11l, Cctl, Cloopl [, Cfnll, Cnnlol]) flattened into one 1D vector"""
+        cosmo = array([
+            value if value is not None else 0. for value in (self.f, self.H, self.DA)
+        ])
         if self.co.with_cf: 
-            bird_1D = concatenate((array([self.f or 0., self.H or 0., self.DA or 0.]), self.C11l.reshape(-1), self.Cctl.reshape(-1), self.Cloopl.reshape(-1)))
+            bird_1D = concatenate((cosmo, self.C11l.reshape(-1), self.Cctl.reshape(-1), self.Cloopl.reshape(-1)))
+            if self.with_fnl: bird_1D = concatenate((bird_1D, self.Cfnll.reshape(-1)))
             if self.with_nnlo_counterterm: bird_1D = concatenate((bird_1D, self.Cnnlol.reshape(-1)))
         else:
-            bird_1D = concatenate((array([self.f or 0., self.H or 0., self.DA or 0.]), self.P11l.reshape(-1), self.Pctl.reshape(-1), self.Ploopl.reshape(-1)))
+            bird_1D = concatenate((cosmo, self.P11l.reshape(-1), self.Pctl.reshape(-1), self.Ploopl.reshape(-1)))
+            if self.with_fnl: bird_1D = concatenate((bird_1D, self.Pfnll.reshape(-1)))
             if self.with_stoch: bird_1D = concatenate((bird_1D, self.Pstl.reshape(-1)))
             if self.with_nnlo_counterterm: bird_1D = concatenate((bird_1D, self.Pnnlol.reshape(-1)))
         return bird_1D
 
-    def _unpack_fields(self, bird_1D, idx, fields):
-        for name in fields:
+    def _unpack_fields(self, bird_1D, idx, field_names, fields=[], output=False):
+        for name in field_names:
             attr = getattr(self, name)
             size = np.prod(attr.shape)
-            setattr(self, name, bird_1D[idx:idx + size].reshape(attr.shape))
+            field = bird_1D[idx:idx + size].reshape(attr.shape)
+            if output: fields.append({'name': name, 'field': field})
+            else: setattr(self, name, field)
             idx += size
         return idx
     
-    def unravel(self, bird_1D):
-        """For Taylor expansion of the theory prediction: unravel in attributes with native shapes"""
+    def unravel(self, bird_1D, fields=[], output=False):
+        """Inverse of `concatenate`: set f, H, DA and the templates from `bird_1D` (with `output`, append the templates to `fields` as {'name', 'field'} instead); returns the number of entries read"""
         idx = 0
         size_cosmo = 3; self.f, self.H, self.DA = bird_1D[idx:idx + size_cosmo]; idx += size_cosmo
         if self.co.with_cf:
-            idx = self._unpack_fields(bird_1D, idx, ['C11l', 'Cctl', 'Cloopl'])
-            if self.with_nnlo_counterterm: idx = self._unpack_fields(bird_1D, idx, ['Cnnlol'])
+            idx = self._unpack_fields(bird_1D, idx, ['C11l', 'Cctl', 'Cloopl'], fields=fields, output=output)
+            if self.with_fnl: idx = self._unpack_fields(bird_1D, idx, ['Cfnll'], fields=fields, output=output)
+            if self.with_nnlo_counterterm: idx = self._unpack_fields(bird_1D, idx, ['Cnnlol'], fields=fields, output=output)
         else:
-            idx = self._unpack_fields(bird_1D, idx, ['P11l', 'Pctl', 'Ploopl'])
-            if self.with_stoch: idx = self._unpack_fields(bird_1D, idx, ['Pstl'])
-            if self.with_nnlo_counterterm: idx = self._unpack_fields(bird_1D, idx, ['Pnnlol'])
-        return
+            idx = self._unpack_fields(bird_1D, idx, ['P11l', 'Pctl', 'Ploopl'], fields=fields, output=output)
+            if self.with_fnl: idx = self._unpack_fields(bird_1D, idx, ['Pfnll'], fields=fields, output=output)
+            if self.with_stoch: idx = self._unpack_fields(bird_1D, idx, ['Pstl'], fields=fields, output=output)
+            if self.with_nnlo_counterterm: idx = self._unpack_fields(bird_1D, idx, ['Pnnlol'], fields=fields, output=output)
+        return idx
 
     def setIRPs(self, Q=None):
+        """Contract the IR corrections with the bulk coefficients Q (default self.Q): fullIRPs (2, Nl, Nk), or the templates fullIRPs11, fullIRPsct, fullIRPsloop"""
 
         if Q is None: Q = self.Q
 
@@ -1161,6 +1142,7 @@ class Bird(object):
 
 
     def setresumPs(self, setfull=True):
+        """Add the IR corrections to Ps (with_bias; fullPs if `setfull`) or to P11l, Pctl, Ploopl"""
 
         if self.with_bias:
             # self.Ps[:2] += self.fullIRPs
@@ -1173,6 +1155,7 @@ class Bird(object):
             self.Ploopl += self.fullIRPsloop
 
     def setresumCf(self, setfull=True):
+        """Add the IR corrections to Cf (with_bias; fullCf if `setfull`) or to C11l, Cctl, Cloopl"""
 
         if self.with_bias:
             self.Cf[:2] += self.fullIRCf
@@ -1184,6 +1167,7 @@ class Bird(object):
             self.Cloopl += self.fullIRCfloop
 
     def settime(self, cosmo, co=None):
+        """Rescale the templates to the growth of `cosmo` (setcosmo): (D/D_ref)^2 for the linear and counterterm ones, (D/D_ref)^4 for the loops, likewise the IR corrections; non-equal time: D1, D2 products per loop piece"""
 
         if self.co.nonequaltime:
             Dfid = self.D

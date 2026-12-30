@@ -1,0 +1,146 @@
+{
+  "version": 3,
+  "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+  "files": {
+    "Mbisp_l0mu0_k3slope_12_7_9.h5": {
+      "size": 205032051,
+      "sha256": "777cc709eab1a261b375a12074504ce9080ad79cf2f933d100cefaca3eeed3d5",
+      "basis": "legendre_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l0mu0 loop matrix (Legendre, k3_slope map (12, 7, 9), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu1_k3slope_12_7_9.h5": {
+      "size": 169738385,
+      "sha256": "71a731d65b49e8c469c2bf4d65496715654645a4595de16d6446fbba0f5dc804",
+      "basis": "legendre_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu1 loop matrix (Legendre, k3_slope map (12, 7, 9), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu2_k3slope_12_7_9.h5": {
+      "size": 167202300,
+      "sha256": "5317a475639eb65b0669f6e4a119135bf90800f07a28c13ed0bf154de483b689",
+      "basis": "legendre_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu2 loop matrix (Legendre, k3_slope map (12, 7, 9), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu3_k3slope_12_7_9.h5": {
+      "size": 166619305,
+      "sha256": "a9778612950905faa87657ca25fed13d4038e0494c7442d7c14b1f5983658526",
+      "basis": "legendre_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu3 loop matrix (Legendre, k3_slope map (12, 7, 9), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l0mu0_k3slope_12_7_10.h5": {
+      "size": 227487033,
+      "sha256": "13f3b5a03796e5e931e24248ace793b42b82e3752eb429d885dcee52d5058249",
+      "basis": "legendre_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l0mu0 loop matrix (Legendre, k3_slope map (12, 7, 10), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu1_k3slope_12_7_10.h5": {
+      "size": 187589277,
+      "sha256": "138b2f72bbc82f497408dd6c283086732364301d059189e82f722ce925e9edc8",
+      "basis": "legendre_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu1 loop matrix (Legendre, k3_slope map (12, 7, 10), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu2_k3slope_12_7_10.h5": {
+      "size": 185092565,
+      "sha256": "e9748cb3f67a70572afb0ee59f788eec3d29282a1954375916d9ebeede053d61",
+      "basis": "legendre_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu2 loop matrix (Legendre, k3_slope map (12, 7, 10), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu3_k3slope_12_7_10.h5": {
+      "size": 184465556,
+      "sha256": "02153fd528c36b3f0aa3fdd995e6d3eb44650b8145d099cfa4a9701ee51e7f61",
+      "basis": "legendre_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu3 loop matrix (Legendre, k3_slope map (12, 7, 10), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l0mu0_k2axis_13_6_12.h5": {
+      "size": 233925183,
+      "sha256": "1aa4c7298727403114e57d42039a2c4c60dc923e66d849dedc4da6bcbae211a1",
+      "basis": "tripoSH_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l0mu0 loop matrix (TripoSH, k2_axis map (13, 6, 12), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu1_k2axis_13_6_12.h5": {
+      "size": 194529455,
+      "sha256": "3c1bb554d31b0dc710552325743ae8b6a6e35b3f8b4f7ad35b2494983cf2b6ab",
+      "basis": "tripoSH_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu1 loop matrix (TripoSH, k2_axis map (13, 6, 12), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu2_k2axis_13_6_12.h5": {
+      "size": 191929756,
+      "sha256": "aa915f34811b969b4d1c1038ff65c9bc1b4224fec2dd812a1b3078e3587ed8bf",
+      "basis": "tripoSH_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu2 loop matrix (TripoSH, k2_axis map (13, 6, 12), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu3_k2axis_13_6_12.h5": {
+      "size": 190747050,
+      "sha256": "c881f377893daa0717ccf8a12839cd49b530cfeadbdf2e30a33eeb03e82217de",
+      "basis": "tripoSH_v4",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu3 loop matrix (TripoSH, k2_axis map (13, 6, 12), bk_accboost = 1, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l0mu0_k2axis_14_6_12.h5": {
+      "size": 254106105,
+      "sha256": "fd173865d25629fadabe47688d116e0e07ce5a8117d3f3dd64f57728664c5aa6",
+      "basis": "tripoSH_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l0mu0 loop matrix (TripoSH, k2_axis map (14, 6, 12), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu1_k2axis_14_6_12.h5": {
+      "size": 211563720,
+      "sha256": "ce12ba1a1c016cfb57d171335e89baa22ec58bc6536d1482f66f9bd4c7730c9d",
+      "basis": "tripoSH_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu1 loop matrix (TripoSH, k2_axis map (14, 6, 12), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu2_k2axis_14_6_12.h5": {
+      "size": 208678485,
+      "sha256": "59c9a07e627218743d5f5fda966a106cbad5c44e23d3b73da5220e4dbab8f1a1",
+      "basis": "tripoSH_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu2 loop matrix (TripoSH, k2_axis map (14, 6, 12), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l2mu3_k2axis_14_6_12.h5": {
+      "size": 207344535,
+      "sha256": "f7dc51c7dee295660a8ce240fcedcc9d40a29b7e4a537ea77f32b6c700ce24ee",
+      "basis": "tripoSH_v4_boost",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu3 loop matrix (TripoSH, k2_axis map (14, 6, 12), bk_accboost = 2, splined from the k2 axis (25, 13, 25) reference, lossless float32)"
+    },
+    "Mbisp_l0mu0_k3slope_kmax0p31_16_7_9_ext.h5": {
+      "size": 69661716,
+      "sha256": "be2a4f5a7045dc2b69b9960b6990d48891cf72528c232a100e06d2aeeb3c570b",
+      "basis": "legendre_v4_kmax0p31",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l0mu0 loop matrix extension (Legendre, k3_slope map (16, 7, 9) up to kmax = 0.31, the triangles outside the default (12, 7, 9) grid, stitched to it; generated directly, lossless float32)"
+    },
+    "Mbisp_l2mu1_k3slope_kmax0p31_16_7_9_ext.h5": {
+      "size": 57256962,
+      "sha256": "74b5dbbb122bd14584465360b1db3582d442af479aa3ea9e5ca68257981ef0a4",
+      "basis": "legendre_v4_kmax0p31",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu1 loop matrix extension (Legendre, k3_slope map (16, 7, 9) up to kmax = 0.31, the triangles outside the default (12, 7, 9) grid, stitched to it; generated directly, lossless float32)"
+    },
+    "Mbisp_l2mu2_k3slope_kmax0p31_16_7_9_ext.h5": {
+      "size": 56631832,
+      "sha256": "b9c5746f7195d347bf8bc544053b1bfa3fe9f6c3d92eff98d496ba4b49bbd859",
+      "basis": "legendre_v4_kmax0p31",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu2 loop matrix extension (Legendre, k3_slope map (16, 7, 9) up to kmax = 0.31, the triangles outside the default (12, 7, 9) grid, stitched to it; generated directly, lossless float32)"
+    },
+    "Mbisp_l2mu3_k3slope_kmax0p31_16_7_9_ext.h5": {
+      "size": 56433522,
+      "sha256": "bc9657c07b3a76bdeaafe5d0c85d198cdd2b178e9efb2d70e5fd34b64d0b6018",
+      "basis": "legendre_v4_kmax0p31",
+      "base_url": "https://github.com/pierrexyz/pybird/releases/download/loop-matrices-v1",
+      "description": "Bispectrum l2mu3 loop matrix extension (Legendre, k3_slope map (16, 7, 9) up to kmax = 0.31, the triangles outside the default (12, 7, 9) grid, stitched to it; generated directly, lossless float32)"
+    }
+  }
+}

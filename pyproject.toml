@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pybird-lss"
-version = "0.3.1"
+version = "0.4.0"
 description = "EFT predictions for biased tracers in redshift space."
 authors = [
     {name = "Pierre Zhang, Guido D'Amico and Alexander Reeves"}
@@ -16,7 +16,7 @@ maintainers = [
 ]
 readme = "README.md"
 license = {file = "LICENSE"}
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
@@ -24,9 +24,9 @@ classifiers = [
     "Operating System :: OS Independent",
     "Environment :: Console",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
 
 # Core dependencies (NumPy, SciPy, H5PY, emcee, iminuit, pyyaml, fftlog-lss + documentation + development tools)
@@ -38,7 +38,8 @@ dependencies = [
     "emcee>=3.0.0",
     "iminuit>=2.0.0",
     "platformdirs>=3.0.0",
-    "fftlog-lss",
+    "tqdm>=4.0.0",
+    "fftlog-lss>=0.1.4",
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",
     "nbsphinx>=0.8.0",
@@ -48,11 +49,18 @@ dependencies = [
     "pytest>=6.0.0",
     "pytest-cov>=2.0.0",
     "black>=21.0.0",
-    "isort>=5.0.0"
+    "isort>=5.0.0",
+    "ipykernel>=7.2.0",
+    "getdist>=1.7.6",
+    "sympy>=1.14.0",
 ]
 
+[project.scripts]
+pybird-download-matrices = "pybird.loop_matrices:main"
+pybird-clear-cache = "pybird.utils:clear_cache_main"
+
 [project.optional-dependencies]
-# JAX ecosystem dependencies (jax, jaxlib, flax, optax, numpyro, blackjax, nautilus-sampler, equinox)
+# JAX, emulator, and accelerated-inference dependencies
 jax = [
     "jax>=0.4.0",
     "jaxlib>=0.4.0",
@@ -60,13 +68,24 @@ jax = [
     "optax>=0.1.0",
     "flax>=0.6.0",
     "numpyro>=0.12.0",
-    "blackjax>=0.9.0",
-    "nautilus-sampler>=0.5.0", 
+    "blackjax>=1.3",
+    "nautilus-sampler>=0.5.0",
+    "zeus-mcmc>=2.5.0",
     "equinox"
+]
+cobaya = [
+    "cobaya>=3.6.0,<4",
+]
+camb = [
+    "camb>=1.5",
+]
+# CMB likelihoods: conversion of the ACT DR6 CMB-only SACC file (pybird.cmb.prepare_act_lite, run once)
+cmb = [
+    "sacc>=1.0",
 ]
 
 [project.urls]
-Home = "https://pybird.readthedocs.io"
+Home = "https://pierrexyz.github.io/pybird"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -76,7 +95,23 @@ include = ["pybird*"]
 pybird = "pybird"
 
 [tool.setuptools.package-data]
-pybird = ["emu_data/**/*"]
+pybird = ["data/*", "emu_data/**/*"]
+
+[tool.setuptools.data-files]
+"share/pybird/desi_dr1" = ["data/desi_dr1/*.h5"]
+"share/pybird/desi_dr1/likelihood_config_v1" = ["data/desi_dr1/likelihood_config_v1/*.yaml"]
+"share/pybird/eftboss" = ["data/eftboss/boss_dr12_2pt.h5"]
+"share/pybird/eftboss/likelihood_config" = ["data/eftboss/likelihood_config/boss_pk_eth_4sky.yaml"]
+"share/pybird/cobaya" = ["cobaya/input/*.yaml"]
 
 [tool.setuptools]
 include-package-data = true
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers -m 'not slow'"
+testpaths = ["tests"]
+markers = [
+    "slow: expensive numerical, full-survey, or external integration tests",
+    "jax: tests requiring the optional JAX extra",
+    "cobaya: tests requiring the optional Cobaya extra",
+]

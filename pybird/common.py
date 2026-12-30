@@ -2,7 +2,10 @@ from pybird.module import *
 
 path_script = Path(__file__).parent
 
-# powers of mu to Legendre polynomials
+# Power of G1 in each Pk loop row of the exact-time layout without time (Nloop = 35: f, G1t, Y1, V12t and G1 outside the templates, bird.bloop), from the b22, b13 monomials it sums
+LOOP35_G1 = (2, 1, 0, 0, 0, 1, 0, 0, 2, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0)
+
+# powers of mu to Legendre polynomials: mu[n][l] = coefficient of L_l in mu^n
 mu = {
     0: {0: 1., 2: 0., 4: 0.},
     2: {0: 1. / 3., 2: 2. / 3., 4: 0.},
@@ -16,62 +19,23 @@ sbird = array([1.000e+00, 1.124e+00, 1.264e+00, 1.421e+00, 1.597e+00, 1.796e+00,
                   7.053e+01, 7.579e+01, 7.609e+01, 8.105e+01, 8.555e+01, 8.632e+01, 9.158e+01, 9.617e+01, 9.684e+01, 1.021e+02, 1.074e+02, 1.081e+02, 1.126e+02, 1.179e+02, 1.215e+02, 1.232e+02, 1.284e+02, 1.337e+02, 1.366e+02, 1.389e+02, 1.442e+02, 1.495e+02, 1.536e+02, 1.547e+02, 1.600e+02, 1.727e+02, 1.941e+02, 2.183e+02, 2.454e+02, 2.759e+02, 3.101e+02, 3.486e+02, 3.919e+02, 4.406e+02, 4.954e+02, 5.569e+02, 6.261e+02, 7.038e+02, 7.912e+02, 8.895e+02, 1.000e+03])
 
 class Common(object):
-    """A class to share data and parameters among different PyBird components.
-    
-    The Common class initializes and stores various parameters needed for the EFT of 
-    Large Scale Structure calculations, managing arrays, multipole configurations,
-    basis choices, and computational settings used across different modules.
-    
-    Attributes:
-        Nl (int): The maximum multipole to calculate (default 2).
-        kmin (float): Minimum k value in h/Mpc for power spectrum calculations.
-        kmax (float): Maximum k value in h/Mpc for power spectrum calculations.
-        k (ndarray): Array of k values used in calculations.
-        Nk (int): Number of k points.
-        s (ndarray): Array of separation values in Mpc/h for correlation functions.
-        Ns (int): Number of s points.
-        
-        eft_basis (str): Basis for EFT parameters ('eftoflss', 'westcoast', 'eastcoast').
-        halohalo (bool): Whether to compute halo-halo correlations (vs. halo-matter).
-        nd (float): Mean number density of tracers.
-        km (float): Inverse tracer spatial extension scale in h/Mpc.
-        kr (float): Inverse velocity product renormalization scale in h/Mpc.
-        
-        N11 (int): Number of linear terms.
-        Nct (int): Number of counterterms.
-        N22 (int): Number of 22-loop terms.
-        N13 (int): Number of 13-loop terms.
-        Nloop (int): Total number of loop terms (usually combines N22 and N13).
-        Nnnlo (int): Number of NNLO counterterms.
-        Nst (int): Number of stochastic terms.
-        
-        with_time (bool): Whether to use time-dependent calculations.
-        with_cf (bool): Whether to compute correlation functions.
-        with_irmatch (bool): Whether to apply IR matching.
-        with_uvmatch (bool): Whether to apply UV matching.
-        exact_time (bool): Whether to use exact time dependence (vs. EdS approximation).
-        quintessence (bool): Whether to include clustering quintessence.
-        with_tidal_alignments (bool): Whether to include tidal alignment terms.
-        nonequaltime (bool): Whether to calculate non-equal-time correlations.
-        keep_loop_pieces_independent (bool): Whether to keep loop pieces (P22, P13) separate.
-        with_emu (bool): Whether to use emulator for faster calculations.
-        
-        optiresum (bool): Optimization setting for IR resummation.
-        NIR (int): Number of IR resummation terms.
-        Na (int): Number of IR alpha parameters.
-        Nn (int): Total number of resummation parameters (NIR * Na * 2).
-        
-        l11 (ndarray): Coefficients for linear terms per multipole.
-        lct (ndarray): Coefficients for counterterms per multipole.
-        l22 (ndarray): Coefficients for 22-loop terms per multipole.
-        l13 (ndarray): Coefficients for 13-loop terms per multipole.
-        lnnlo (ndarray): Coefficients for NNLO counterterms per multipole.
+    """Settings and grids shared by the power-spectrum engines (`co`: the default instance).
+
+    Multipoles ell = 0, 2, ..., 2(Nl-1). `k` (Nk,) in h/Mpc: `kbird` up to 0.03, then (kmax > 0.03) steps of 0.005/accboost up to 0.3
+    and 0.01/accboost up to kmax when kmax > 0.3, with 5 log-spaced points prepended when kmin < 0.001 (`id_kstable`).
+    `s` (Ns,) in Mpc/h; with `with_cf`, kmax is forced to 0.6 and s spans [1, 1000].
+    Template counts: N11, Nct, N22, N13, Nloop (12 EdS with time, 22 without, 35 exact time, 18 tidal alignments,
+    N22 + N13 for independent loop pieces or non-equal time, 5 halo-matter), Nnnlo, Nst = 3.
+    l11 (Nl, N11), lct, l22, l13, lnnlo, lfnl: weights of the template mu powers on each multipole (from `mu`).
+    IR resummation: NIR = 16 orders, Na, Nn = 2 NIR Na.
     """
 
-    def __init__(self, Nl=2, kmin=0.001, kmax=0.25, km=1., kr=1., nd=3e-4, eft_basis='eftoflss',
-        halohalo=True, with_cf=False, with_time=True, accboost=1., optiresum=False, orderresum=16, 
-        with_uvmatch=False, with_irmatch=False, exact_time=False, quintessence=False, with_tidal_alignments=False, nonequaltime=False, keep_loop_pieces_independent=False, with_emu=False):
+    def __init__(self, Nl=2, kmin=0.001, kmax=0.25, km=1., kr=1., nd=3e-4, eft_basis='eth', halohalo=True, 
+        with_pk=True, with_cf=False, with_time=True, accboost=1., optiresum=False, orderresum=16, 
+        with_uvmatch_k2=False, with_irmatch=False, exact_time=False, quintessence=False, with_tidal_alignments=False, nonequaltime=False, keep_loop_pieces_independent=False, with_emu=False):
 
+        self.with_pk = with_pk
+        
         self.eft_basis = eft_basis
         self.halohalo = halohalo
         self.nd = nd
@@ -80,7 +44,7 @@ class Common(object):
         # self.kr4 = self.km**4 / 16.**1           # 3(perm.)/4! * {cr4~1} / kr^4 ~ 1/8 * 8^2 * {cr4~1} / km^4     ~~> 1 / kmr4 ~ 8 / km^4 # there is another factor 2 ~~> 1 / kmr4 ~ 16 / km^4
         self.optiresum = optiresum
         self.with_time = with_time
-        self.with_uvmatch = with_uvmatch
+        self.with_uvmatch_k2 = with_uvmatch_k2
         self.with_irmatch = with_irmatch
         self.exact_time = exact_time
         self.quintessence = quintessence
@@ -98,8 +62,8 @@ class Common(object):
         if self.halohalo:
 
             self.N11 = 3  # number of linear termss
-            if self.eft_basis in ["eftoflss", "westcoast"]: self.Nct, self.Nnnlo = 6, 2  # number of counterterms k^2 P11, number of NNLO counterterms k^4 P11
-            elif self.eft_basis in ["eastcoast", 'pbj']: self.Nct, self.Nnnlo = 3, 3
+            if self.eft_basis in ["eth", "eftoflss", "westcoast"]: self.Nct, self.Nnnlo = 6, 2  # number of counterterms k^2 P11, number of NNLO counterterms k^4 P11
+            elif self.eft_basis in ["eastcoast", "pbj"]: self.Nct, self.Nnnlo = 3, 3
             if self.exact_time:
                 self.N22 = 36  # number of 22-loops
                 self.N13 = 15  # number of 13-loops
@@ -109,7 +73,8 @@ class Common(object):
             else:
                 self.N22 = 28  # number of 22-loops
                 self.N13 = 10  # number of 13-loops
-            if self.with_uvmatch or self.with_irmatch: 
+            self._N13 = 1 * self.N13 # number of non-zero 13-loop diagram in dim. reg.
+            if self.with_uvmatch_k2:
                 if self.exact_time: self.N13 += 6
                 else: self.N13 += 3
 
@@ -190,11 +155,7 @@ class Common(object):
             self.Nk = self.k.shape[0]
 
         # for resummation
-        if self.with_cf: self.NIR = 20
-        elif self.Nl == 3 or self.kmax > 0.25:
-            if self.kmax < 0.45: self.NIR = 16
-            else: self.NIR = 20
-        else: self.NIR = 8
+        self.NIR = 16
 
         if self.NIR == 16: self.Na = 3
         elif self.NIR == 20: self.Na = 3
@@ -209,21 +170,22 @@ class Common(object):
         # self.lnnlo = empty(shape=(self.Nl, self.Nnnlo))
 
         #This looks a bit strange- is this how we set up empty array in Jax?
-        self.l11, self.lct, self.l22, self.l13, self.lnnlo = self.Nl * [None], self.Nl * [None], self.Nl * [None], self.Nl * [None], self.Nl * [None]
+        self.l11, self.lct, self.l22, self.l13, self.lnnlo, self.lfnl = self.Nl * [None], self.Nl * [None], self.Nl * [None], self.Nl * [None], self.Nl * [None], self.Nl * [None]
 
         for i in range(self.Nl):
             l = 2 * i
             if self.halohalo:
                 self.l11[i] = array([mu[0][l], mu[2][l], mu[4][l]])
-                if self.eft_basis in ["eftoflss", "westcoast"]: 
+                self.lfnl[i] = array([mu[0][l], mu[2][l]])
+                if self.eft_basis in ["eth", "eftoflss", "westcoast"]: 
                     self.lct[i] = array([mu[0][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[6][l]])
                     self.lnnlo[i] = array([mu[4][l], mu[6][l]])
-                elif self.eft_basis in ["eastcoast", 'pbj']: 
+                elif self.eft_basis in ["eastcoast", "pbj"]: 
                     self.lct[i] = array([mu[0][l], mu[2][l], mu[4][l]])
                     self.lnnlo[i] = array([mu[4][l], mu[6][l], mu[8][l]])
                 if self.exact_time:
                     self.l22[i] = array(6 * [mu[0][l]] + 7 * [mu[2][l]] + [mu[4][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[2][l]] + 3 * [mu[4][l]] + [mu[6][l], mu[4][l], mu[6][l], mu[4][l], mu[6][l], mu[8][l]] + 3 * [mu[2][l]] + 3 * [mu[4][l]] + [mu[6][l], mu[4][l]])
-                    if self.with_uvmatch or self.with_irmatch: self.l13[i] = array(2 * [mu[0][l]] + 2 * [mu[2][l]] + [mu[4][l], mu[0][l], mu[2][l], mu[4][l], mu[2][l], mu[2][l], mu[4][l], mu[4][l], mu[6][l], mu[2][l], mu[4][l]]
+                    if self.with_uvmatch_k2: self.l13[i] = array(2 * [mu[0][l]] + 2 * [mu[2][l]] + [mu[4][l], mu[0][l], mu[2][l], mu[4][l], mu[2][l], mu[2][l], mu[4][l], mu[4][l], mu[6][l], mu[2][l], mu[4][l]]
                         + [mu[2][l], mu[2][l], mu[4][l], mu[4][l], mu[6][l], mu[6][l]])
                     else: self.l13[i] = array(2 * [mu[0][l]] + 2 * [mu[2][l]] + [mu[4][l], mu[0][l], mu[2][l], mu[4][l], mu[2][l], mu[2][l], mu[4][l], mu[4][l], mu[6][l], mu[2][l], mu[4][l]])
                 elif self.with_tidal_alignments:
@@ -231,7 +193,7 @@ class Common(object):
                     self.l13[i] = array([ mu[2][l], mu[2][l], mu[2][l], mu[4][l], mu[0][l], mu[0][l], mu[0][l], mu[0][l], mu[0][l], mu[2][l], mu[2][l], mu[4][l], mu[2][l], mu[2][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[6][l], mu[4][l], mu[4][l], mu[6][l] ])
                 else:
                     self.l22[i] = array(6 * [mu[0][l]] + 7 * [mu[2][l]] + [mu[4][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[2][l]] + 3 * [mu[4][l]] + [mu[6][l], mu[4][l], mu[6][l], mu[4][l], mu[6][l], mu[8][l]])
-                    if self.with_uvmatch or self.with_irmatch: self.l13[i] = array(2 * [mu[0][l]] + 4 * [mu[2][l]] + 3 * [mu[4][l]] + [mu[6][l]] + [mu[2][l], mu[4][l], mu[6][l]])
+                    if self.with_uvmatch_k2: self.l13[i] = array(2 * [mu[0][l]] + 4 * [mu[2][l]] + 3 * [mu[4][l]] + [mu[6][l]] + [mu[2][l], mu[4][l], mu[6][l]])
                     else: self.l13[i] = array(2 * [mu[0][l]] + 4 * [mu[2][l]] + 3 * [mu[4][l]] + [mu[6][l]])
 
             else: # halo-matter
@@ -240,6 +202,6 @@ class Common(object):
                 self.l22[i] = array([ mu[0][l], mu[0][l], mu[0][l], mu[2][l], mu[2][l], mu[2][l], mu[2][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[4][l], mu[6][l], mu[4][l], mu[6][l], mu[4][l], mu[6][l], mu[8][l] ])
                 self.l13[i] = array([ mu[0][l], mu[0][l], mu[2][l], mu[2][l], mu[2][l], mu[2][l], mu[4][l], mu[2][l], mu[4][l], mu[4][l], mu[6][l] ])
 
-        self.l11, self.lct, self.l22, self.l13, self.lnnlo = array(self.l11), array(self.lct), array(self.l22), array(self.l13), array(self.lnnlo)
+        self.l11, self.lct, self.l22, self.l13, self.lnnlo, self.lfnl = array(self.l11), array(self.lct), array(self.l22), array(self.l13), array(self.lnnlo), array(self.lfnl)
 
 co = Common()

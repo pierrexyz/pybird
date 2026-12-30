@@ -1,4 +1,3 @@
-.gitignore
 pybird.egg-info
 dist
 
@@ -6,14 +5,11 @@ dist
 pyegg*.npz
 pyegg*.npy
 montepython/chains/
-
-# tmp
 tmp/
-tests/
 *out/
 
 # General
-**/.DS_Store
+.DS_Store
 .AppleDouble
 .LSOverride
 
@@ -146,6 +142,7 @@ celerybeat.pid
 # Environments
 .env
 .venv
+uv.lock
 env/
 venv/
 ENV/
@@ -179,3 +176,17 @@ cython_debug/
 # static files generated from Django application using `collectstatic`
 media
 static
+
+# Local bispectrum loop-matrix downloads
+loop-matrix-downloads/
+
+# Local data products
+data/desi_dr1/desi_dr1_fs_bao_data_v1/
+data/stage4/stage4_bank.h5
+data/stage4/stage4_tsh_cov_poly.h5
+data/stage4/fake_stage4.h5
+data/stage4/covfast_templates/
+
+# Local assistant instructions
+CLAUDE.md
+.claude/

@@ -8,6 +8,7 @@ import jax.random as random
 
 
 class Network(nn.Module):
+    """Fully connected Flax network with fixed weights: `CustomActivation_jax` after every layer but the last."""
     weights: list  # List of (weight, bias) tuples for each layer
     hyper_params: list  # List of (alpha, beta) for each custom activation layer
 
@@ -24,6 +25,7 @@ class Network(nn.Module):
 
 
 class CustomActivation_jax(nn.Module):
+    """Activation ``(b + (1 - b) sigmoid(a x)) x`` with fixed hyperparameters a, b (as in Alsing et al. 2020, arXiv:1911.11778)."""
     a: float  # alpha hyperparameter
     b: float  # beta hyperparameter
 
@@ -33,6 +35,7 @@ class CustomActivation_jax(nn.Module):
 
 
 def insert_zero_columns(prediction, zero_columns_indices):
+    """Insert zero columns at ``zero_columns_indices`` (indices in the output) into ``prediction`` (N, Ncol)."""
     # Total number of columns in the final output
     num_columns = prediction.shape[1] + len(zero_columns_indices)
 
@@ -48,39 +51,12 @@ def insert_zero_columns(prediction, zero_columns_indices):
     return final_prediction
 
 class IntegratedModel:
-    """A class to integrate and manage Flax models in JAX with preprocessing.
-    
-    The IntegratedModel class combines a Flax model with input/output scaling,
-    PCA transformations, and other preprocessing steps. It handles model predictions
-    with proper scaling and transformation, and can restore models from saved files.
-    
-    Attributes:
-        model (flax.linen.Module): The Flax model for predictions.
-        input_scaler (object): Scaler for input data preprocessing.
-        output_scaler (object): Scaler for output data postprocessing.
-        offset (float): Offset value for output adjustment.
-        zero_columns (list): Indices of columns to be set to zero in output.
-        rescaling_factor (float): Factor for rescaling output.
-        temp_file (str): Path to temporary file for model storage.
-        train_losses (list): History of training losses.
-        val_losses (list): History of validation losses.
-        log_preprocess (bool): Whether to apply log preprocessing.
-        pca (object): PCA transformation object if used.
-        pca_scaler (object): Scaler for PCA transformed data.
-        verbose (bool): Whether to print verbose information.
-        
-        scaler_mean_in (ndarray): Mean values for input scaling.
-        scaler_scale_in (ndarray): Scale values for input scaling.
-        scaler_mean_out (ndarray): Mean values for output scaling.
-        scaler_scale_out (ndarray): Scale values for output scaling.
-        pca_components (ndarray): PCA components if used.
-        pca_mean (ndarray): PCA mean values if used.
-        pca_scaler_mean (ndarray): Mean values for PCA scaling.
-        pca_scaler_scale (ndarray): Scale values for PCA scaling.
-    
-    Methods:
-        predict(): Make predictions with proper preprocessing and postprocessing.
-        restore(): Restore model parameters and scalers from a saved file.
+    """Trained emulator network with its input and output standardisation (and optional PCA), evaluated in JAX.
+
+    Built empty (``IntegratedModel(None, None, None)``) and filled by `restore` from an HDF5 file: the network (``jax_model``,
+    ``jax_params``), the scalers (``scaler_mean_in``, ``scaler_scale_in``, ``scaler_mean_out``, ``scaler_scale_out``), the
+    PCA basis if any (``pca_components``, ``pca_mean``, ``pca_scaler_mean``, ``pca_scaler_scale``) and the ``zero_columns``
+    re-inserted in the output. The training attributes (``offset``, ``log_preprocess``, ``rescaling_factor``) are not used by `predict`.
     """
     def __init__(self, keras_model, input_scaler, output_scaler, temp_file=None, offset=None, log_preprocess=False, zero_columns=None, rescaling_factor=None, pca=None, pca_scaler=None, verbose=False):
         self.model = keras_model
@@ -99,6 +75,7 @@ class IntegratedModel:
 
 
     def predict(self, data): #add udoing the log preprocess
+        """Network output (N, Nout) for the inputs ``data`` (N, Nin): standardised, cast to float32, evaluated, unscaled (and projected back from PCA)."""
         scaled_data = (data - self.scaler_mean_in)/self.scaler_scale_in
         scaled_data = array(scaled_data, dtype=float32)
 
@@ -121,11 +98,7 @@ class IntegratedModel:
 
 
     def restore(self, h5_filename):
-        """
-        Load pre-saved IntegratedModel attributes' from an h5 file.
-        Parameters:
-            h5_filename (str): filename of the .h5 file where model was saved
-        """
+        """Load the network weights, activation hyperparameters, scalers and PCA basis from the HDF5 file ``h5_filename``."""
         def get_numeric_key(key):
             # Extract numeric part from the key
             return int(key.split('_')[1])

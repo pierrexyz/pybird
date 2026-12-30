@@ -1,0 +1,14 @@
+# DESI DR1 FS+BAO (EFT, PyBird) alone, on the emulator theory of run_desi_pact.yaml (boltzmann: bonici, ACE + Mapse P_cb), sampling in H0,
+# m_ncdm = 0.06 eV; BBN omega_b and n_s priors (2411.12021), needed without the CMB.
+free_cosmo_name: ['omega_b', 'omega_cdm', 'H0', 'ln10^{10}A_s', 'n_s']
+fiducial_cosmo: {'omega_b': 0.0224, 'omega_cdm': 0.1195, 'H0': 67.6, 'ln10^{10}A_s': 3.055, 'n_s': 0.973, 'm_ncdm': 0.06, 'N_ncdm': 1, 'N_ur': 2.0328}
+cosmo_prior: True
+cosmo_prior_config:
+    name: ['omega_b', 'n_s']
+    mean: [0.02198, 0.9649]
+    inv_mat: [[3559985.8, 0.], [0., 566.893424]] # BBN [2411.12021, p. 27] 1/0.00053**2, 1/0.042**2 [2411.12021, table 4]
+boltzmann: 'bonici'
+jax_jit: True
+taylor: True # order-3 Taylor surrogate of the LSS bird about the best fit
+minimizers: ['minuit']
+samplers: ['emcee']

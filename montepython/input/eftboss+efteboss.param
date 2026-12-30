@@ -25,19 +25,19 @@ data.cosmo_arguments['m_ncdm'] = 0.06
 data.cosmo_arguments['T_ncdm'] = 0.71611
 
 # EFT nuisance parameters
-data.parameters['b1_hN']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_hN']  = [0., -10.,  10., 0.5, 1,  'nuisance']
-data.parameters['b1_hS']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_hS']  = [0., -10.,  10., 0.5, 1,  'nuisance']
-data.parameters['b1_lN']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_lN']  = [0., -10.,  10., 0.5, 1,  'nuisance']
-data.parameters['b1_lS']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_lS']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_cmass_ngc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_cmass_ngc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_cmass_sgc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_cmass_sgc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_lowz_ngc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_lowz_ngc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_lowz_sgc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_lowz_sgc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
 
-data.parameters['b1_eN']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_eN']  = [0., -10.,  10., 0.5, 1,  'nuisance']
-data.parameters['b1_eS']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_eS']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_ngc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_ngc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_sgc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_sgc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
 
 # Derived parameter list
 data.parameters['Omega_m']         = [0, None, None, 0,     1,   'derived']

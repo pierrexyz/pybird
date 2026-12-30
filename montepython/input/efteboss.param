@@ -25,10 +25,10 @@ data.cosmo_arguments['m_ncdm'] = 0.06
 data.cosmo_arguments['T_ncdm'] = 0.71611
 
 # EFT nuisance parameters
-data.parameters['b1_eN']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_eN']  = [0., -10.,  10., 0.5, 1,  'nuisance']
-data.parameters['b1_eS']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
-data.parameters['c2_eS']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_ngc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_ngc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
+data.parameters['b1_sgc']  = [2.,   0.,   4., 0.5, 1,  'nuisance']
+data.parameters['c2_sgc']  = [0., -10.,  10., 0.5, 1,  'nuisance']
 
 # Derived parameter list
 data.parameters['Omega_m']         = [0, None, None, 0,     1,   'derived']

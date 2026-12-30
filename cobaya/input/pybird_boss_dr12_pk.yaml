@@ -1,0 +1,117 @@
+likelihood:
+  pybird.cobaya.PyBirdLikelihood:
+    config_file: likelihood_config/boss_pk_eth_4sky.yaml
+    jax_jit: false
+    emulate: false
+    # Keep this synchronized with the sampled cosmological parameters below.
+    n_cosmo_params: 5
+    input_params:
+      - Bb1_cmass_ngc
+      - Bb2_cmass_ngc
+      - Bb5_cmass_ngc
+      - Bb1_cmass_sgc
+      - Bb2_cmass_sgc
+      - Bb5_cmass_sgc
+      - Bb1_lowz_ngc
+      - Bb2_lowz_ngc
+      - Bb5_lowz_ngc
+      - Bb1_lowz_sgc
+      - Bb2_lowz_sgc
+      - Bb5_lowz_sgc
+
+theory:
+  classy:
+    ignore_obsolete: true
+    extra_args:
+      N_ncdm: 1
+      N_ur: 2.0328
+      m_ncdm: 0.06
+
+params:
+  logA:
+    prior: {min: 2.5, max: 3.5}
+    ref: {dist: norm, loc: 3.04, scale: 0.02}
+    proposal: 0.05
+    latex: \log(10^{10} A_\mathrm{s})
+    drop: true
+  As:
+    value: 'lambda logA: 1e-10*np.exp(logA)'
+    latex: A_\mathrm{s}
+  sigma8:
+    latex: \sigma_8
+  ns:
+    prior: {min: 0.8, max: 1.2}
+    ref: {dist: norm, loc: 0.965, scale: 0.01}
+    proposal: 0.01
+    latex: n_\mathrm{s}
+  H0:
+    prior: {min: 50.0, max: 80.0}
+    ref: {dist: norm, loc: 67.5, scale: 1.0}
+    proposal: 1.0
+    latex: H_0
+  omega_b:
+    prior: {min: 0.005, max: 0.1}
+    ref: {dist: norm, loc: 0.02235, scale: 0.0002}
+    proposal: 0.0002
+    latex: \Omega_\mathrm{b} h^2
+  omega_cdm:
+    prior: {min: 0.09, max: 0.15}
+    ref: {dist: norm, loc: 0.12, scale: 0.002}
+    proposal: 0.002
+    latex: \Omega_\mathrm{c} h^2
+  Omega_m:
+    latex: \Omega_\mathrm{m}
+
+  Bb1_cmass_ngc: &Bb1
+    prior: {min: 0.5, max: 4.0}
+    ref: {dist: norm, loc: 2.0, scale: 0.1}
+    proposal: 0.05
+    latex: B_{b1,\mathrm{CMASS\ NGC}}
+  Bb2_cmass_ngc: &Bb2
+    prior: {min: -4.0, max: 4.0}
+    ref: {dist: norm, loc: 0.5, scale: 0.2}
+    proposal: 0.2
+    latex: B_{b2,\mathrm{CMASS\ NGC}}
+  Bb5_cmass_ngc: &Bb5
+    prior: {min: -4.0, max: 4.0}
+    ref: {dist: norm, loc: 0.5, scale: 0.2}
+    proposal: 0.2
+    latex: B_{b5,\mathrm{CMASS\ NGC}}
+  Bb1_cmass_sgc:
+    <<: *Bb1
+    latex: B_{b1,\mathrm{CMASS\ SGC}}
+  Bb2_cmass_sgc:
+    <<: *Bb2
+    latex: B_{b2,\mathrm{CMASS\ SGC}}
+  Bb5_cmass_sgc:
+    <<: *Bb5
+    latex: B_{b5,\mathrm{CMASS\ SGC}}
+  Bb1_lowz_ngc:
+    <<: *Bb1
+    latex: B_{b1,\mathrm{LOWZ\ NGC}}
+  Bb2_lowz_ngc:
+    <<: *Bb2
+    latex: B_{b2,\mathrm{LOWZ\ NGC}}
+  Bb5_lowz_ngc:
+    <<: *Bb5
+    latex: B_{b5,\mathrm{LOWZ\ NGC}}
+  Bb1_lowz_sgc:
+    <<: *Bb1
+    latex: B_{b1,\mathrm{LOWZ\ SGC}}
+  Bb2_lowz_sgc:
+    <<: *Bb2
+    latex: B_{b2,\mathrm{LOWZ\ SGC}}
+  Bb5_lowz_sgc:
+    <<: *Bb5
+    latex: B_{b5,\mathrm{LOWZ\ SGC}}
+
+sampler:
+  mcmc:
+    covmat: auto
+    drag: true
+    oversample_power: 0.4
+    proposal_scale: 1.9
+    Rminus1_stop: 0.01
+    Rminus1_cl_stop: 0.2
+
+output: chains/pybird_boss_dr12_pk

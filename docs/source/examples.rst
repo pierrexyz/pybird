@@ -1,142 +1,93 @@
-Demo Notebooks
-==============
+Notebooks
+=========
 
-**New to PyBird?** Start with the **Correlator Tutorial** - it showcases the basic usage and key features of PyBird.
+Tutorials are in ``demo/``; cosmological analyses, which take longer, are in
+``inference/`` (each folder has a README). They run from a source checkout
+(``pip install -e ".[jax]"``; ``".[jax,cmb]"`` for the analyses with CMB) and
+are stored with their outputs, so they can be read on GitHub without running
+them. Most use ``Symbolic``, PyBird's analytic linear power spectrum, and need
+no Boltzmann code; the one-loop bispectrum downloads its loop matrices on first
+use (see :doc:`installation`).
 
-All demo notebooks are located in the ``demo/`` directory. You can run them locally or `view them on GitHub <https://github.com/pierrexyz/pybird/tree/master/demo>`_.
-
-**Correlator Tutorial** (Start Here!)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The main PyBird tutorial covering:
-
-* Basic correlator setup and configuration
-* Computing power spectra and correlation functions
-* JAX acceleration and neural network emulator
-
-A quick note on the backend control:
-
-Regardless of installation mode, you control which backend PyBird uses:
+The backend is chosen at the start of each notebook, before any PyBird object
+is created:
 
 .. code-block:: python
 
    from pybird.config import set_jax_enabled
-   
-   # Use NumPy backend (works with both installation modes)
-   set_jax_enabled(False)
-   
-   # Use JAX backend (works if JAX dependencies are available)
-   set_jax_enabled(True)
+   set_jax_enabled(False)              # NumPy
+   set_jax_enabled(True)               # JAX (float64 if x64 is on)
+   set_jax_enabled(True, x64=False)    # JAX in float32
 
+Tutorials (``demo/``)
+---------------------
 
-**View:** `correlator.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/correlator.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/correlator.ipynb>`_
+`correlator.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/correlator.ipynb>`_ (start here)
+   The ``Correlator``: linear cosmology, dark matter in real space and biased
+   tracers in redshift space, EFT parameters, UV matching, the correlation
+   function, an overview of the options, the JAX backend and the Boltzmann codes
+   (the comparison with CLASS needs ``classy``, the last section
+   CosmoPower-JAX).
 
-**Likelihood Tutorial**
-~~~~~~~~~~~~~~~~~~~~~~~
+`correlator_3pt.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/correlator_3pt.ipynb>`_
+   The one-loop bispectrum: matter in real and redshift space, biased tracers at
+   tree level and one loop, triangle binning, and the absorption of the UV
+   matching scale by the counterterms.
 
-Data analysis with PyBird:
+`eft_basis_conversion.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/eft_basis_conversion.ipynb>`_
+   Conversion of the power-spectrum EFT parameters between the ``eth``,
+   ``eftoflss``, ``westcoast`` and ``eastcoast`` bases.
 
-* Loading BOSS data and configuring likelihoods
-* Parameter estimation and χ² evaluation
-* Survey effects and observational systematics
+`likelihood.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/likelihood.ipynb>`_
+   The EFT likelihood of BOSS DR12: configuration, maximisation, analytic
+   marginalisation, sampling with emcee, power spectrum against correlation
+   function, EFT priors, the four skies.
 
-**View:** `likelihood.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/likelihood.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/likelihood.ipynb>`_
+`run.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/run.ipynb>`_
+   The high-level ``Run`` on the BOSS CMASS NGC power spectrum: exact best
+   fit, Fisher matrix and vectorised emcee on the Taylor surrogate, posterior
+   comparison, outputs saved to HDF5.
 
-**Complete Parameter Inference**
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+`inference.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/inference.ipynb>`_
+   The lower-level ``Inference``, step by step: parameter state, Fisher
+   geometry, validation of the cubic Taylor surrogate, vectorised emcee,
+   Jeffreys-volume debiasing (measure).
 
-High-level PyBird workflow:
+`fake.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/fake.ipynb>`_ and `fake_bispectrum.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/fake_bispectrum.ipynb>`_
+   Synthetic data (power spectrum, and power spectrum with the tree-level
+   bispectrum) with Gaussian covariances, written in PyBird's data format.
 
-* Parameter inference with the Run class
-* MCMC sampling and optimization
-* GetDist integration and posterior analysis
+`timing.ipynb <https://github.com/pierrexyz/pybird/blob/master/demo/timing.ipynb>`_
+   Wall-clock cost of the power spectrum and bispectrum on an Apple M4 (NumPy,
+   JAX float64 and float32; one thread and all cores; set-up, compilation,
+   memory; stages of ``compute()``).
 
-**View:** `run.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/run.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/run.ipynb>`_
+Analyses (``inference/``)
+-------------------------
 
-**BOSS DR12 Analysis**
-~~~~~~~~~~~~~~~~~~~~~~
+`stage4.ipynb <https://github.com/pierrexyz/pybird/blob/master/inference/stage4.ipynb>`_
+   A Stage IV forecast with seven redshift bins of :math:`P_0, P_2, B_0, Q_3`
+   at one loop, end to end: staged Chebyshev minimisation with ``minuit_jax``,
+   vectorised NUTS, importance reweighting with the exact model. The same
+   analysis runs from the command line with the all-in-one configuration
+   ``data/stage4/run_stage4.yaml`` (``python data/stage4/run_stage4.py``).
 
-Full inference pipeline with BOSS DR12 LRG data:
+`desi_dr1_pact_mnu.ipynb <https://github.com/pierrexyz/pybird/blob/master/inference/desi_dr1_pact_mnu.ipynb>`_
+   DESI DR1 full shape + BAO with Planck and ACT (P-ACT) in ΛCDM with an
+   effective neutrino mass allowed to be negative, with the Bonici emulators
+   for both.
 
-* Loading and configuring BOSS likelihood
-* Running MCMC with real data
-* Posterior analysis and visualization
+`fast_surrogates.ipynb <https://github.com/pierrexyz/pybird/blob/master/inference/fast_surrogates.ipynb>`_
+   Taylor against Chebyshev surrogates of the cosmology dependence, in ΛCDM and
+   with free :math:`m_\nu` (mixed surrogate), checked against the exact model.
 
-**View:** `run_boss.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/run_boss.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/run_boss.ipynb>`_
-
-**Abacus Simulations**
-~~~~~~~~~~~~~~~~~~~~~~
-
-Running PyBird with Abacus mock data:
-
-* Configuring Abacus likelihood
-* ELG, LRG, and QSO tracers
-* Validation against simulations
-
-**View:** `run_abacus.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/run_abacus.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/run_abacus.ipynb>`_
-
-**JAX Benchmarking**
-~~~~~~~~~~~~~~~~~~~~
-
-Speed optimization and JAX features:
-
-* Performance comparison: Standard vs JAX vs Emulator
-* Up to 1000x speedup demonstration
-* Vectorized batch processing
-
-**View:** `jaxbird_benchmarking.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/jaxbird_benchmarking.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/jaxbird_benchmarking.ipynb>`_
-
-**Fake Data Generation**
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-Generate synthetic datasets:
-
-* Creating realistic mock catalogs
-* Survey geometry simulation
-* Statistical validation
-
-**View:** `fake.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/fake.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/fake.ipynb>`_
-
-**Advanced Inference**
-~~~~~~~~~~~~~~~~~~~~~~
-
-Low-level inference control:
-
-* Custom sampler configuration
-* Fisher matrix calculations
-* Taylor expansion methods
-
-**View:** `inference.ipynb on GitHub <https://github.com/pierrexyz/pybird/blob/master/demo/inference.ipynb>`_ | `NBViewer <https://nbviewer.org/github/pierrexyz/pybird/blob/master/demo/inference.ipynb>`_
-
-Running Locally
----------------
-
-**Quick Setup:**
-
-.. code-block:: bash
-
-   # Clone and install
-   git clone https://github.com/pierrexyz/pybird.git
-   cd pybird
-   pip install jupyter matplotlib getdist
-   
-   # Launch notebooks
-   jupyter notebook demo/
-
-Learning Path
--------------
-
-1. **Start:** `correlator.ipynb` - Learn PyBird basics and JAX features
-2. **Data Analysis:** `likelihood.ipynb` - Understand data fitting  
-3. **Complete Workflow:** `run.ipynb` - Master parameter inference
-4. **Real Data:** `run_boss.ipynb` - BOSS DR12 analysis
-5. **Simulations:** `run_abacus.ipynb` - Abacus mock data
-6. **Custom Analysis:** `inference.ipynb` + `fake.ipynb` - Build custom solutions
-7. **Performance (optional):** `jaxbird_benchmarking.ipynb` - Test the speed of PyBird on your local machine 
+`sampler_comparison.ipynb <https://github.com/pierrexyz/pybird/blob/master/inference/sampler_comparison.ipynb>`_
+   The samplers on one BOSS likelihood: wall time, effective sample size per
+   second, posteriors (needs CosmoPower-JAX, see ``inference/README.md``).
 
 Getting Help
 ------------
 
 * `GitHub Issues <https://github.com/pierrexyz/pybird/issues>`_
 * Email the developers: `Pierre Zhang <pierrexyz@protonmail.com>`_, `Guido D'Amico <damico.guido@gmail.com>`_ or `Alexander Reeves <alexcharlesreeves@gmail.com>`_
-* Check the installation guide: :doc:`installation`
+* The installation guide: :doc:`installation`

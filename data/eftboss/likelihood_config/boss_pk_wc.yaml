@@ -36,7 +36,6 @@ kr: 0.35
 nd: 4.e-4
 
 eft_basis: 'westcoast' # b1, c2, c4, b3 (biased parameters) & cct, cr1, cr2 (counterterms)
-with_stoch: True # ce0, ce1, ce2 
 with_nnlo_counterterm: False # cr4, cr6
 eft_prior:
      b1:

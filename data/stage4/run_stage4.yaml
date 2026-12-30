@@ -1,0 +1,199 @@
+# Stage IV forecast: P0, P2, B0, Q3 at one loop in seven redshift bins, end to end.
+#
+# All-in-one configuration of the analysis of inference/stage4.ipynb: the likelihood
+# configuration, the run configuration and what to run, in one file. Launch it with
+#
+#     python data/stage4/run_stage4.py              # seven bins: ~2.4 h on an Apple M4 Max, ~20 GB of memory
+#     python data/stage4/run_stage4.py --quick      # one bin, fewer nodes and chains: a few minutes
+#
+# Data (stage4.h5): a synthetic 20 000 deg² survey, 0.2 < z < 1.75, minimal neutrino mass;
+# noiseless one-loop EFT predictions with a Gaussian covariance, so the posterior should be
+# centred on the truth (the fiducial cosmology below).
+#
+# Conventions of run_stage4.py (not of pybird.run.Run, which takes the two configurations as dicts):
+#   - likelihood_config.data_path is relative to this file;
+#   - an EFT prior 'mean' or 'range' given as a number applies to every sky; a list has one entry per sky, in the order of 'sky';
+#   - 'quick' overrides the other sections with --quick.
+
+# ------------------------------------------------------------------------------------------
+# Run configuration: cosmology, priors, surrogate
+# ------------------------------------------------------------------------------------------
+run_config:
+
+  # ΛCDM with five free parameters; the fiducial cosmology is the truth of the synthetic data.
+  free_cosmo_name: [omega_b, omega_cdm, h, "ln10^{10}A_s", n_s]
+  fiducial_cosmo:
+    omega_b: 0.022383
+    omega_cdm: 0.12011
+    h: 0.6732
+    ln10^{10}A_s: 3.0448
+    n_s: 0.96605
+    m_ncdm: 0.06            # eV, one massive neutrino (fixed)
+    N_ncdm: 1
+    N_ur: 2.0328
+
+  # Bonici emulators (ACE background and growth, Mapse linear P_cb), in JAX and float32.
+  boltzmann: bonici
+  jax_jit: true
+  x64: false                # float32
+
+  # Flat priors: the training box of the emulators (pybird.bonici.training_box(), rounded inwards),
+  # outside which they would extrapolate silently.
+  flat_prior:
+    omega_b:      [0.02001, 0.02499]
+    omega_cdm:    [0.0801, 0.1799]
+    h:            [0.5001, 0.8999]
+    ln10^{10}A_s: [2.001, 3.699]
+    n_s:          [0.8001, 1.0999]
+
+  # Gaussian priors centred on the truth: BBN on omega_b (sigma 0.00055, arXiv:2401.15054),
+  # and 10 times the Planck 2018 width on n_s (sigma 0.042). inv_mat = diag(1 / sigma²).
+  cosmo_prior: true
+  cosmo_prior_config:
+    name: [omega_b, n_s]
+    mean: [0.022383, 0.96605]
+    inv_mat: [[3305785.124, 0.], [0., 566.8934]]
+
+  # Surrogate of the cosmology dependence: Chebyshev in all five parameters.
+  taylor: true
+  chebyshev: all
+  chebyshev_nodes: 4        # per parameter, for the sampling surrogate
+  chebyshev_nsigma: 3.5     # its box: ± 3.5 sigma of the Fisher matrix at the best fit
+  # Best fit in shrinking boxes: [box, nodes]: a fixed box, then ± 1.5 and ± 0.5 sigma of the previous Fisher matrix.
+  chebyshev_minimizer_stages: [[fixed, 3], [1.5, 3], [0.5, 3]]
+  bestfit_check: true       # exact chi² (no surrogate) at the best fit
+
+  # Importance reweighting of the NUTS chain with the exact model (the same engine without the surrogate):
+  # every 10th draw of each chain, evaluated in batches of 8.
+  reweight: {boltzmann: same, thin: 10, batch: 8}
+
+# ------------------------------------------------------------------------------------------
+# What to run: arguments of Run.run
+# ------------------------------------------------------------------------------------------
+run:
+  minimizers: minuit_jax
+  samplers: nuts            # BlackJAX NUTS, chains vmapped in one jitted program, whitened by the Fisher matrix
+  samplers_options: {num_chains: 16, num_samples: 200, num_warmup: 150, target_accept: 0.8, seed: 1}
+  return_extras: true
+
+# ------------------------------------------------------------------------------------------
+# Likelihood configuration: data, model, scale cuts, EFT priors
+# ------------------------------------------------------------------------------------------
+likelihood_config:
+
+  data_path: .              # relative to this file
+  data_file: stage4.h5
+
+  # Observables: P0, P2 and B0, Q3 (Q3: quadrupole along the largest side k3; sides k1 <= k2 <= k3).
+  output: bPk,bBk
+  multipole: 2
+  bk_multipole:
+    - {l: 0, mu_i: 1}
+    - {l: 2, mu_i: 3}
+
+  # Power spectrum model
+  with_resum: true          # IR resummation
+  with_ap: true             # Alcock-Paczynski distortions
+  with_binning: true        # average over the k bins of the data
+  with_survey_mask: false
+  with_wedge: false
+  with_redshift_bin: false
+  with_nnlo_counterterm: true
+  with_nnlo_stoch: true
+
+  # Bispectrum model (one loop)
+  with_bk_tree_level: false
+  with_bk_resum: true
+  with_bk_ap: true
+  with_bk_binning: true
+  bk_binning: {binsize: 0.01}
+  with_bk_survey_mask: false
+  with_bk_nnlo: true
+
+  with_exact_time: true     # exact time dependence of the loops (no EdS approximation)
+
+  # EFT basis and scales
+  eft_basis: eth
+  km: 0.7                   # h/Mpc, scale of the derivative expansion
+  kr: 0.25                  # h/Mpc, scale of the velocity products
+
+  # Skies: number density nd in (h/Mpc)³ and inclusive scale cuts on the bin centres in h/Mpc,
+  # one entry per measured multipole (P0, P2; B0, Q3).
+  sky:
+    z1: {nd: 0.0018,     min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+    z2: {nd: 0.0009,     min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+    z3: {nd: 0.0006,     min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+    z4: {nd: 0.00045,    min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+    z5: {nd: 0.00034286, min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+    z6: {nd: 0.00026667, min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+    z7: {nd: 0.00020571, min_pk: [0.01, 0.01], max_pk: [0.2, 0.2], min_bk: [0.01, 0.01], max_bk: [0.2, 0.2]}
+
+  # EFT priors (see the EFT parameters page of the documentation). Types: flat and gauss are sampled,
+  # marg_gauss are marginalised analytically (they enter the model linearly). Means: the truth of the
+  # synthetic data; the stochastic terms scale with 1/nd, hence one mean per sky.
+  drop_logdet: true         # the sampled posterior omits the log-determinant of the marginalised parameters
+  eft_prior:
+    # tracer bias b_i
+    Bb1:    {type: flat, mean: 2.0252}
+    Bb2:    {type: gauss, mean: 0.74454, range: 5}
+    Bb5:    {type: gauss, mean: 1.2591, range: 5}
+    Bb3:    {type: marg_gauss, mean: -1.6105, range: 5}
+    Bb4:    {type: marg_gauss, mean: -0.88261, range: 5}
+    Bb6:    {type: marg_gauss, mean: 0.64265, range: 5}
+    Bb7:    {type: marg_gauss, mean: -1.6504, range: 5}
+    Bb8:    {type: marg_gauss, mean: 0.02044, range: 5}
+    Bb9:    {type: marg_gauss, mean: -0.062875, range: 5}
+    Bb10:   {type: marg_gauss, mean: 0.46525, range: 5}
+    Bb11:   {type: marg_gauss, mean: 0.14065, range: 5}
+    # counterterms c_i
+    Bc1:    {type: marg_gauss, mean: 1.0293, range: 5}
+    Bc2:    {type: marg_gauss, mean: -5.3765, range: 5}
+    Bc3:    {type: marg_gauss, mean: -3.3491, range: 5}
+    Bc4:    {type: marg_gauss, mean: -8.859, range: 5}
+    Bc5:    {type: marg_gauss, mean: 2.8832, range: 5}
+    Bc6:    {type: marg_gauss, mean: -2.0092, range: 5}
+    Bc7:    {type: marg_gauss, mean: -3.4848, range: 5}
+    Bc8:    {type: marg_gauss, mean: 0.21407, range: 5}
+    Bc9:    {type: marg_gauss, mean: -6.4228, range: 5}
+    Bc10:   {type: marg_gauss, mean: -2.4967, range: 5}
+    Bc11:   {type: marg_gauss, mean: 2.7075, range: 5}
+    Bc12:   {type: marg_gauss, mean: -0.5544, range: 5}
+    Bc13:   {type: marg_gauss, mean: -6.9363, range: 5}
+    Bc14:   {type: marg_gauss, mean: 4.4877, range: 5}
+    # stochastic terms d_i, e_i (bispectrum) and e_2^P (power spectrum); one mean per sky z1 ... z7
+    Bd1:    {type: marg_gauss, mean: [4.155, 1.0388, 0.46167, 0.25969, 0.15075, 0.091194, 0.05427], range: 1}
+    Bd2:    {type: marg_gauss, mean: [-11.707, -2.9267, -1.3008, -0.73168, -0.42474, -0.25694, -0.15291], range: 5}
+    Bd3:    {type: marg_gauss, mean: [42.652, 10.663, 4.7391, 2.6657, 1.5475, 0.93612, 0.55709], range: 5}
+    Be1:    {type: marg_gauss, mean: [-1.0939, -0.54696, -0.36464, -0.27348, -0.20836, -0.16206, -0.12502], range: 1}
+    Be2:    {type: marg_gauss, mean: [5.4795, 2.7397, 1.8265, 1.3699, 1.0437, 0.81177, 0.62622], range: 5}
+    Be3:    {type: marg_gauss, mean: [28.494, 14.247, 9.4981, 7.1236, 5.4275, 4.2214, 3.2565], range: 5}
+    Be4:    {type: marg_gauss, mean: [-33.971, -16.986, -11.324, -8.4928, -6.4707, -5.0328, -3.8824], range: 5}
+    Be5:    {type: marg_gauss, mean: [-1.0839, -0.54195, -0.3613, -0.27097, -0.20646, -0.16058, -0.12387], range: 5}
+    Be6:    {type: marg_gauss, mean: [13.875, 6.9377, 4.6252, 3.4689, 2.6429, 2.0556, 1.5858], range: 5}
+    Be7:    {type: marg_gauss, mean: [9.5799, 4.79, 3.1933, 2.395, 1.8247, 1.4192, 1.0948], range: 5}
+    Be8:    {type: marg_gauss, mean: [10.916, 5.4578, 3.6385, 2.7289, 2.0792, 1.6171, 1.2475], range: 5}
+    Be9:    {type: marg_gauss, mean: [-5.3865, -2.6932, -1.7955, -1.3466, -1.026, -0.798, -0.6156], range: 5}
+    Be10:   {type: marg_gauss, mean: [-11.192, -5.5961, -3.7308, -2.7981, -2.1319, -1.6581, -1.2791], range: 5}
+    Be11:   {type: marg_gauss, mean: [14.759, 7.3797, 4.9198, 3.6899, 2.8113, 2.1866, 1.6868], range: 5}
+    Be12:   {type: marg_gauss, mean: [28.261, 14.13, 9.4202, 7.0652, 5.383, 4.1868, 3.2298], range: 5}
+    ce2:    {type: marg_gauss, mean: [-5.2004, -2.6002, -1.7335, -1.3001, -0.99055, -0.77043, -0.59433], range: 5}
+    # power-spectrum NNLO counterterms (with_nnlo_counterterm) and stochastic terms (with_nnlo_stoch)
+    cr4:    {type: marg_gauss, mean: 0.16611, range: 2}
+    cr6:    {type: marg_gauss, mean: 0.086908, range: 2}
+    s42:    {type: marg_gauss, mean: [4.9836, 2.4918, 1.6612, 1.2459, 0.94925, 0.7383, 0.56955], range: 2}
+    s44:    {type: marg_gauss, mean: [-0.48651, -0.24326, -0.16217, -0.12163, -0.092669, -0.072076, -0.055602], range: 2}
+    # bispectrum NNLO counterterms (with_bk_nnlo)
+    Bnnlo1: {type: marg_gauss, mean: -1.3251, range: 2}
+    Bnnlo2: {type: marg_gauss, mean: -0.18063, range: 2}
+
+  # Writing switches of the likelihood (switched off under JAX anyway).
+  write: {save: false, fake: false, plot: false, show: false, out_path: out, out_name: stage4}
+
+# ------------------------------------------------------------------------------------------
+# --quick: one redshift bin, fewer Chebyshev nodes and NUTS chains (a few minutes)
+# ------------------------------------------------------------------------------------------
+quick:
+  skies: [z3]
+  run_config: {chebyshev_nodes: 3}
+  run:
+    samplers_options: {num_chains: 4, num_samples: 100, num_warmup: 100}

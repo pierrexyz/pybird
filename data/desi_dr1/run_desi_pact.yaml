@@ -1,0 +1,17 @@
+# DESI DR1 FS+BAO (EFT, PyBird) + P-ACT: Planck 2018 low-ell TT, Sroll2 EE, plik_lite cut at 1000/600/600, ACT DR6 CMB-only, ACT DR6 + Planck PR4 lensing.
+# One emulator theory (boltzmann: bonici: ACE + Mapse P_cb for the LSS, Capse for the CMB), sampling in H0, m_ncdm = 0.06 eV, no BBN or n_s prior.
+# CMB data: the cobaya packages' data folder (cmb: data_path, or $PYBIRD_CMB_DATA, or $COBAYA_PACKAGES_PATH/data); the ACT-lite .npz is built on first use (extra [cmb]).
+free_cosmo_name: ['omega_b', 'omega_cdm', 'H0', 'ln10^{10}A_s', 'n_s']
+fiducial_cosmo: {'omega_b': 0.0224, 'omega_cdm': 0.1195, 'H0': 67.6, 'ln10^{10}A_s': 3.055, 'n_s': 0.973, 'm_ncdm': 0.06, 'N_ncdm': 1, 'N_ur': 2.0328}
+cosmo_prior: False
+cmb:
+    use: ['lowl_tt', 'lowl_ee', 'planck_act_cut', 'act_lite', 'lensing']
+    free: ['tau_reio', 'A_act', 'P_act'] # flat priors as P-ACT: tau [0.01, 0.8], A_act [0.5, 1.5], P_act [0.9, 1.1]
+    fiducial: {'tau_reio': 0.058, 'A_act': 1., 'P_act': 1.}
+    # gauss_prior: {'A_act': [1., 0.003]} # default (pybird.inference.CMB_GAUSS_PRIOR): the calibration prior of the ACT DR6 chains; {} for none
+    smooth_ee: True # Sroll2 as a cubic spline of the table (cobaya's floor lookup: False)
+boltzmann: 'bonici'
+jax_jit: True
+taylor: True # order-3 Taylor surrogate of the LSS bird about the joint best fit (the CMB is evaluated exactly)
+minimizers: ['minuit']
+samplers: ['emcee']

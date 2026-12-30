@@ -1,37 +1,37 @@
 from pybird.module import *
 from pybird.common import co
-from pybird.greenfunction import GreenFunction
 from pybird.fourier import FourierTransform
-from pybird.utils import gauss_lobatto
+from pybird.utils import gauss_lobatto_interval, gauss_legendre_interval
+from pybird._binning import binning_spec, pk_window, quadrature_matrix
 
 def cH(Om, a):
-    """ LCDM growth rate auxiliary function """
+    """ a E(a) = a H(a)/H0 in flat LCDM without radiation (growth-rate auxiliary function). """
     return sqrt(Om / a + a**2 * (1 - Om))
 
 def DgN(Om, a):
-    """ LCDM growth rate auxiliary function """
+    """ Linear growth factor D(a) in flat LCDM, normalised to a in matter domination (growth-rate auxiliary function). """
     return 5. / 2 * Om * cH(Om, a) / a * quad(lambda x: cH(Om, x)**-3, 0, a)[0]
 
 def fN(Om, z):
-    """ LCDM growth rate """
+    """ Linear growth rate f(z) in flat LCDM. """
     a = 1. / (1. + z)
     return (Om * (5 * a - 3 * DgN(Om, a))) / (2. * (a**3 * (1 - Om) + Om) * DgN(Om, a))
 
 def Hubble(Om, z):
-    """ LCDM AP parameter auxiliary function """
+    """ E(z) = H(z)/H0 in flat LCDM without radiation (AP auxiliary function). """
     return ((Om) * (1 + z)**3. + (1 - Om))**0.5
 
 def DA(Om, z):
-    """ LCDM AP parameter auxiliary function """
+    """ Angular diameter distance D_A(z) H0/c (dimensionless) in flat LCDM (AP auxiliary function). """
     r = quad(lambda x: 1. / Hubble(Om, x), 0, z)[0]
     return r / (1 + z)
 
 def W2D(x):
-    """ Fiber collision effective window method auxiliary function  """
+    """ Fibre-collision effective window method (1609.01714): 2 J_1(x)/x, the 2D top hat in Fourier space. """
     return (2. * j1(x)) / x
 
 def Hllp(l, lp, x):
-    """ Fiber collision effective window method auxiliary function  """
+    """ Fibre-collision effective window method: polynomial H_{l l'}(x) coupling multipole lp into l (l > lp; 0 otherwise). """
     if l == 2 and lp == 0:
         return x ** 2 - 1.
     if l == 4 and lp == 0:
@@ -48,7 +48,7 @@ def Hllp(l, lp, x):
         return x * 0.
 
 def fllp_IR(l, lp, k, q, Dfc):
-    """ Fiber collision effective window method auxiliary function  """
+    """ Fibre-collision effective window method: kernel f_{l l'}(k, q) for q < k (``q`` array, ``k`` scalar). """
     # IR q < k
     # q is an array, k is a scalar
     if l == lp:
@@ -57,7 +57,7 @@ def fllp_IR(l, lp, k, q, Dfc):
         return (q / k) * W2D(q * Dfc) * (2. * l + 1.) / 2. * Hllp(max(l, lp), min(l, lp), q / k)
 
 def fllp_UV(l, lp, k, q, Dfc):
-    """ Fiber collision effective window method auxiliary function  """
+    """ Fibre-collision effective window method: kernel f_{l l'}(k, q) for q > k (``q`` array, ``k`` scalar). """
     # UV q > k
     # q is an array, k is a scalar
     if l == lp:
@@ -66,100 +66,42 @@ def fllp_UV(l, lp, k, q, Dfc):
         return W2D(q * Dfc) * (2. * l + 1.) / 2. * Hllp(max(l, lp), min(l, lp), k / q)
 
 class Projection(object):
-    """A class for applying observational projection effects to power spectra and correlation functions.
-    
-    The Projection class handles various observational effects that transform the theoretical
-    prediction into a form that can be directly compared with survey data. These effects include:
-    
-    - Alcock-Paczynski (AP) effect: Accounts for the distortion due to assuming an incorrect
-      fiducial cosmology when converting redshifts to distances.
-    - Survey window functions: Convolves the power spectrum with the survey mask.
-    - k-binning or interpolation: Maps the model k-array to the data k-array.
-    - Fiber collision corrections: Applies corrections for missing galaxy pairs due to
-      fiber collisions in spectroscopic surveys.
-    - Multipole to wedge conversion: Transforms multipole expansion to angular wedges.
-    - Redshift bin evolution: Accounts for evolution of clustering across the redshift bin.
-    
-    Attributes:
-        co (Common): Common parameters object with configuration settings.
-        cf (bool): Whether working with correlation function (True) or power spectrum (False).
-        xout (ndarray): Output k or s array matching the data.
-        
-        # AP effect attributes
-        H_fid (float): Fiducial Hubble parameter.
-        D_fid (float): Fiducial angular diameter distance.
-        muacc (ndarray): Mu grid for AP integration.
-        sgrid, musgrid (ndarray): Meshgrid of s and mu for correlation function.
-        kgrid, mukgrid (ndarray): Meshgrid of k and mu for power spectrum.
-        arrayLegendremusgrid (ndarray): Legendre polynomials evaluated on musgrid.
-        arrayLegendremukgrid (ndarray): Legendre polynomials evaluated on mukgrid.
-        
-        # Survey window attributes
-        arr_p (ndarray): Array of p values for window function.
-        mat_kp (ndarray): Window function matrix.
-        
-        # Binning attributes
-        binvol (ndarray): Volume of each k-bin.
-        points (list): List of k-values within each bin.
-        
-        # Wedge attributes
-        wedge_mat_wl (ndarray): Transformation matrix from multipoles to wedges.
-        
-        # Redshift bin attributes
-        zz (ndarray): Array of redshift values across the bin.
-        nz (ndarray): Number density as function of redshift.
-        s, z1, mu (ndarray): Meshgrid of separation, redshift and angle.
-        n1 (ndarray): Number density evaluated on the meshgrid.
-        L (ndarray): Legendre polynomials for 3D reconstruction.
-        Lp (ndarray): Legendre polynomials for multipole integration.
-        ft (FourierTransform): Fourier transform object for s-k conversions.
-    
-    Methods:
-        get_AP_param(): Compute the AP parameters qperp and qpar.
-        integrAP(): Perform AP integration over mu.
-        AP(): Apply the AP effect to power spectrum or correlation function.
-        
-        integrWindow(): Convolve window function with power spectrum.
-        Window(): Apply survey window function to power spectrum.
-        
-        dPuncorr(): Compute uncorrelated fiber collision contribution.
-        dPcorr(): Compute correlated fiber collision contribution.
-        fibcolWindow(): Apply fiber collision corrections.
-        
-        loadBinning(): Create bins for data k-array.
-        integrBinning(): Integrate over each k-bin.
-        xbinning(): Apply k-space binning for linear-spaced data.
-        xdata(): Interpolate to data k-array.
-        
-        integrWedges(): Convert multipoles to wedges.
-        Wedges(): Apply multipole to wedge transformation.
-        Wedges_external(): Apply wedge transformation to external data.
-        
-        mesheval1d(): Evaluate 1D function on mesh grid.
-        redshift(): Apply redshift evolution across the survey volume.
+    """Observational effects on the power spectrum (or correlation function) templates of a `Bird`, in place.
+
+    Applied by `Correlator.compute` in this order: redshift-bin evolution (`redshift`), Alcock-Paczynski effect and
+    redshift-error smearing (`AP`), fibre collisions (`fibcolWindow`), then one of survey window (`Window`) › binning
+    (`xbinning`) › interpolation to ``xout`` (`interpolate`), the truncation to the measured multipoles (`truncate`),
+    and wedges (`Wedges`). Every method acts on ``bird.fullPs``/``fullCf`` (``with_bias``) or on each template.
+
+    AP (default ``ap_GL``): ``n_GL`` Gauss-Legendre nodes ``mu_nodes`` on mu in [0, 1] (``L_ell_obs`` holds the projection
+    weights); ``ap_GL=False`` is the legacy trapezoid on 10000 mu points, for benchmarking. Survey mask: ``arr_p`` and
+    ``mat_kp`` (l_out, l_in, k_out, p). Binning: Gauss-Legendre ``binning_points`` and ``binning_matrix`` (Nbin, Nnodes),
+    or a window matrix (``binning_window``), from `pybird._binning`.
     """
     def __init__(self, xout,
-        with_ap=False, H_fid=None, D_fid=None, ap_GL=True, n_GL=8,
+        with_ap=False, H_fid=None, D_fid=None, ap_GL=True, n_GL=4,
         with_survey_mask=False, survey_mask_arr_p=None, survey_mask_mat_kp=None,
-        with_binning=False, binsize=None,
+        with_binning=False, binning=None,
         fibcol=False,
         with_wedge=0, wedge_mat_wl=None,
         with_redshift_bin=False, redshift_bin_zz=None, redshift_bin_nz=None,
-        co=co):
+        smearing=None, co=co):
+        """Set up the steps requested by the flags; ``xout`` is the output k (or s) array, ``smearing`` a `RedshiftSmearing`, ``binning`` the spec read by `pybird._binning.binning_spec`."""
 
         self.co = co
         self.cf = self.co.with_cf
         self.xout = xout
 
-        if with_ap:
+        self.smearing = smearing # redshift-error damping D(k mu), applied on the observed (k, mu) grid of the AP step
+        if with_ap or smearing is not None:
             self.H_fid, self.D_fid, = H_fid, D_fid
+            if smearing is not None and not ap_GL: raise ValueError('Redshift smearing needs the Gauss-Legendre AP integration.')
 
             self.ap_GL = ap_GL
             if ap_GL: 
                 ells = arange(0, 2*self.co.Nl, 2) # ℓ = 0, 2, ..., ell_max
-                nodes, weights = gauss_lobatto(n_GL * 2)
-                self.mu_nodes, mu_weights = nodes[n_GL:], weights[n_GL:] # μ ∈ [0,1]
-                self.L_ell_obs = 2. * mu_weights * array([(2*ell+1)/2. * legendre(ell)(self.mu_nodes) for ell in ells])  # shape (n_ell, n_mu = n_GL//2)
+                self.mu_nodes, mu_weights = gauss_legendre_interval(n_GL, a=0., b=1.) # μ ∈ [0,1]; n nodes integrate L_4² exactly only up to degree 2n − 1 in μ: P4 × 0.648 with 3 nodes, × 0.9961 with 4 (default) at q = 1, 2.9% of max|P4| at (1.03, 0.96) (0.4% with 6)
+                self.L_ell_obs = 2. * mu_weights * array([(2*ell+1)/2. * legendre(ell)(self.mu_nodes) for ell in ells])  # shape (n_ell, n_mu = n_GL)
             else: 
                 self.muacc = linspace(0., 1., 10000) # maximal accuracy for benchmarking 
                 self.sgrid, self.musgrid = meshgrid(self.co.s, self.muacc, indexing='ij')
@@ -168,7 +110,8 @@ class Projection(object):
                 self.arrayLegendremukgrid = array([(2*2*l+1)/2.*legendre(2*l)(self.mukgrid) for l in range(self.co.Nl)])
 
         if with_survey_mask: self.arr_p, self.mat_kp = survey_mask_arr_p, survey_mask_mat_kp
-        if with_binning: self.loadBinning(self.xout, binsize)
+        self.binning_window = False
+        if with_binning and not with_survey_mask: self.loadBinning(binning_spec(binning, xout))
         if with_wedge: self.wedge_mat_wl = wedge_mat_wl
 
         # redshift bin evolution
@@ -176,27 +119,24 @@ class Projection(object):
             self.zz, self.nz = redshift_bin_zz, redshift_bin_nz
             mu = linspace(0, 1, 60)
             self.s, self.z1, self.mu = meshgrid(self.co.s, self.zz, mu, indexing='ij')
-            self.n1 = self.mesheval1d(self.zz, self.z1, nz)
+            self.n1 = self.mesheval1d(self.zz, self.z1, self.nz)
             self.L = array([legendre(2*l)(self.mu) for l in range(self.co.Nl)]) # Legendre to reconstruct the 3D 2pt function
             self.Lp = 2. * array([(4*l+1)/2. * legendre(2*l)(self.mu) for l in range(self.co.Nl)]) # Legendre in the integrand to get the multipoles ; factor 2 in front because mu integration goes from 0 to 1
             self.ft = FourierTransform(co=self.co)
 
     def get_AP_param(self, bird=None, DA=None, H=None):
-        """
-        Compute the AP parameters
-        """
+        """ AP parameters (qperp, qpar) = (DA/D_fid, H_fid/H), from ``bird`` or from ``DA`` and ``H``. """
         if bird is not None: qpar, qperp = self.H_fid / bird.H, bird.DA / self.D_fid
         elif DA is not None and H is not None: qpar, qperp = self.H_fid / H, DA / self.D_fid
         return qperp, qpar
     
     def AP(self, bird=None, q=None):
+        """ Apply the AP effect (and the redshift smearing) to ``bird``, at ``q`` = (qperp, qpar) if given, else from `get_AP_param`. """
         if self.ap_GL: return self._AP_GL(bird=bird, q=q)
         else: return self._AP_legacy(bird=bird, q=q)
     
     def set_AP(self, qperp, qpar, x_output=None, cf=False):
-        """
-        AP integral using Gauss-Lobatto à la Marco Effort.jl
-        """
+        """ Gauss-Legendre AP set-up (as in Effort.jl): (x_true (Nx, n_mu), L_ell_obs, L_ell_true (Nl, n_mu), fac_AP), with fac_AP = 1/(qperp^2 qpar) for P, 1 for the correlation function. """
         if cf: 
             s_output = x_output if x_output else self.co.s
             def _G(mu_o, qperp, qpar): return (mu_o**2 * qpar**2 + (1-mu_o**2) * qperp**2)**.5
@@ -219,12 +159,13 @@ class Projection(object):
 
         return x_true, self.L_ell_obs, L_ell_true, fac_AP 
 
-    def apply_AP(self, k_input, pk_ell, k_true, L_ell_obs, L_ell_true, fac_AP): 
+    def apply_AP(self, k_input, pk_ell, k_true, L_ell_obs, L_ell_true, fac_AP, D2=None): 
+        """ Observed multipoles (Nl, ..., Nk) of ``pk_ell`` (Nl, ..., Nk on ``k_input``), cubic-interpolated at ``k_true``; ``D2`` (Nk, n_mu) is the smearing damping D^2(k mu) in observed coordinates. """
         pk_interp = interp1d(k_input, pk_ell, axis=-1, kind='cubic', bounds_error=False, fill_value='extrapolate')(k_true)
         # pk_mu = einsum('l...km,lm->...km', pk_interp, L_ell_true) 
         # pk_ell_obs = fac_AP * einsum('...km,lm->l...k', pk_mu, L_ell_obs) 
-        pk_ell_obs = fac_AP * einsum('p...km,pm,lm->l...k', pk_interp, L_ell_true, L_ell_obs)
-        return pk_ell_obs
+        if D2 is None: return fac_AP * einsum('p...km,pm,lm->l...k', pk_interp, L_ell_true, L_ell_obs)
+        return fac_AP * einsum('p...km,pm,km,lm->l...k', pk_interp, L_ell_true, D2, L_ell_obs) # redshift smearing D^2(k_obs mu_obs)
     
     def _AP_GL(self, bird=None, q=None): 
         if q is None: qperp, qpar = self.get_AP_param(bird)
@@ -243,23 +184,22 @@ class Projection(object):
 
         else:
             k_true, L_ell_obs, L_ell_true, fac_AP = self.set_AP(qperp, qpar, cf=False)
+            D2 = self.smearing.D(self.co.k[:, None] * self.mu_nodes[None, :], bird.vsmear2)**2 if self.smearing is not None else None
 
             if bird.with_bias:
-                bird.fullPs = self.apply_AP(self.co.k, bird.fullPs, k_true, L_ell_obs, L_ell_true, fac_AP)
+                bird.fullPs = self.apply_AP(self.co.k, bird.fullPs, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
             else:
-                bird.P11l = self.apply_AP(self.co.k, bird.P11l, k_true, L_ell_obs, L_ell_true, fac_AP)
-                bird.Pctl = self.apply_AP(self.co.k, bird.Pctl, k_true, L_ell_obs, L_ell_true, fac_AP)
-                bird.Ploopl = self.apply_AP(self.co.k, bird.Ploopl, k_true, L_ell_obs, L_ell_true, fac_AP)
-                if bird.with_stoch: bird.Pstl = self.apply_AP(self.co.k, bird.Pstl, k_true, L_ell_obs, L_ell_true, fac_AP)
-                if bird.with_nnlo_counterterm: bird.Pnnlol = self.apply_AP(self.co.k, bird.Pnnlol, k_true, L_ell_obs, L_ell_true, fac_AP)
+                bird.P11l = self.apply_AP(self.co.k, bird.P11l, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
+                bird.Pctl = self.apply_AP(self.co.k, bird.Pctl, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
+                bird.Ploopl = self.apply_AP(self.co.k, bird.Ploopl, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
+                if bird.with_stoch: bird.Pstl = self.apply_AP(self.co.k, bird.Pstl, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
+                if bird.with_nnlo_counterterm: bird.Pnnlol = self.apply_AP(self.co.k, bird.Pnnlol, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
+                if bird.with_fnl: bird.Pfnll = self.apply_AP(self.co.k, bird.Pfnll, k_true, L_ell_obs, L_ell_true, fac_AP, D2)
         return 
     
 
     def integrAP(self, k, Pk, kp, arrayLegendremup):
-        """
-        AP integration
-        Credit: Jerome Gleyzes
-        """
+        """ Legacy AP mu integral (trapezoid on the dense mu grid) of the multipoles ``Pk`` interpolated at ``kp``. Credit: Jerome Gleyzes """
         if self.cf:
             mugrid = self.musgrid
             arrayLegendremugrid = self.arrayLegendremusgrid
@@ -274,10 +214,7 @@ class Projection(object):
         return 2 * trapz(Integrandmu, x=mugrid, axis=-1)
 
     def _AP_legacy(self, bird=None, q=None):
-        """
-        Apply the AP effect to the bird power spectrum or correlation function
-        Credit: Jerome Gleyzes
-            """
+        """ Legacy AP effect on the power spectrum or correlation function (``ap_GL=False``). Credit: Jerome Gleyzes """
         if q is None: qperp, qpar = self.get_AP_param(bird)
         else: qperp, qpar = q
 
@@ -311,16 +248,18 @@ class Projection(object):
                 if bird.with_nnlo_counterterm: bird.Pnnlol = 1. / (qperp**2 * qpar) * self.integrAP(self.co.k, bird.Pnnlol, kp, arrayLegendremup)
 
     def integrWindow(self, P):
-        """
-        Convolve the window functions to a power spectrum P
-        """
+        """ Apply the window ``mat_kp`` (l_out, l_in, k, p) to the multipoles ``P`` (l_in, ..., Nk), cubic-interpolated to ``arr_p`` (zero outside ``co.k``). """
         Pk = interp1d(self.co.k, P, axis=-1, kind='cubic', bounds_error=False, fill_value=0.)(self.arr_p)
-        return einsum('alkp,l...p->a...k', self.mat_kp, Pk) # (multipole a, multipole l, k, p) , (multipole l, power pectra s, p)
+        return einsum('alkp,l...p->a...k', self.mat_kp, Pk) # (multipole a, multipole l, k, p) , (multipole l, power spectra s, p)
+
+    def truncate(self, bird, Nl):
+        """Keep the first Nl multipoles of every template (the model may compute more than the measured ones)"""
+        names = ['fullCf', 'fullPs'] if bird.with_bias else ['P11l', 'Pctl', 'Ploopl', 'Pstl', 'Pnnlol', 'Pfnll', 'C11l', 'Cctl', 'Cloopl', 'Cstl', 'Cnnlol', 'Cfnll']
+        for name in names:
+            if getattr(bird, name, None) is not None: setattr(bird, name, getattr(bird, name)[:Nl])
 
     def Window(self, bird):
-        """
-        Apply the survey window function to the bird power spectrum
-        """
+        """ Apply the survey window (or the binning window) to the power spectrum templates of ``bird``. """
         if bird.with_bias:
             bird.fullPs = self.integrWindow(bird.fullPs)
         else:
@@ -329,33 +268,24 @@ class Projection(object):
             bird.Ploopl = self.integrWindow(bird.Ploopl)
             if bird.with_stoch: bird.Pstl = self.integrWindow(bird.Pstl)
             if bird.with_nnlo_counterterm: bird.Pnnlol = self.integrWindow(bird.Pnnlol)
+            if bird.with_fnl: bird.Pfnll = self.integrWindow(bird.Pfnll)
 
     def dPuncorr(self, xout, fs=0.6, Dfc=0.43 / 0.6777):
-        """
-        Compute the uncorrelated contribution of fiber collisions
+        """ Uncorrelated fibre-collision contribution (3, Nx) to P_0, P_2, P_4 at ``xout``.
 
-        kPS : a cbird wavenumber output, typically a (39,) np array
-        fs : fraction of the survey affected by fiber collisions
-        Dfc : angular distance of the fiber channel Dfc(z = 0.55) = 0.43Mpc
-
-        Credit: Thomas Colas
+        ``fs``: fraction of the survey affected by fibre collisions; ``Dfc``: fibre-collision scale (default: 0.43 Mpc
+        at z = 0.55, divided by 0.6777). Credit: Thomas Colas
         """
         dPunc = zeros((3, len(xout)))
         for l in [0, 2, 4]:
             dPunc[int(l / 2)] = - fs * pi * Dfc**2. * (2. * pi / xout) * (2. * l + 1.) / \
-                2. * special.legendre(l)(0) * (1. - (xout * Dfc)**2 / 8.)
+                2. * legendre(l)(0) * (1. - (xout * Dfc)**2 / 8.)
         return dPunc
 
     def dPcorr(self, xout, kPS, PS, many=False, ktrust=0.25, fs=0.6, Dfc=0.43 / 0.6777):
-        """
-        Compute the correlated contribution of fiber collisions
+        """ Correlated fibre-collision contribution at ``xout`` of the multipoles ``PS`` (Nl, Nk), or (Nl, Nterm, Nk) with ``many``, on ``kPS``.
 
-        kPS : a cbird wavenumber output, typically a (39,) np array
-        PS : a cbird power spectrum output, typically a (3, 39) np array
-        ktrust : a UV cutoff
-        fs : fraction of the survey affected by fiber collisions
-        Dfc : angular distance of the fiber channel Dfc(z = 0.55) = 0.43Mpc
-
+        The q integral runs on a log grid from min(kPS) to the UV cutoff ``ktrust``; ``fs`` and ``Dfc`` as in `dPuncorr`.
         Credit: Thomas Colas
         """
         q_ref = geomspace(min(kPS), ktrust, num=1024)
@@ -395,38 +325,30 @@ class Projection(object):
         return dPcorr
 
     def fibcolWindow(self, bird):
-        """
-        Apply window effective method correction to fiber collisions to the bird power spectrum
-        """
+        """ Add the correlated fibre-collision correction (effective window method) to ``P11l``, ``Pctl`` and ``Ploopl`` (nothing with ``with_bias``). """
         if not bird.with_bias:
             bird.P11l += self.dPcorr(self.co.k, self.co.k, bird.P11l, many=True)
             bird.Pctl += self.dPcorr(self.co.k, self.co.k, bird.Pctl, many=True)
             bird.Ploopl += self.dPcorr(self.co.k, self.co.k, bird.Ploopl, many=True)
             # bird.Pnnlol += self.dPcorr(self.co.k, self.co.k, bird.Pnnlol, many=True)
 
-    def loadBinning(self, xout, binsize):
-        """
-        Create the bins of the data k's
-        """
-        kcentral = (xout[-1] - binsize * arange(len(xout)))[::-1] # in case the provided ks are not the central ones but effective ones...
-        binmin = kcentral - binsize / 2.
-        binmax = kcentral + binsize / 2.
-        self.binvol = array([quad(lambda k: k**2, kbinmin, kbinmax)[0] for (kbinmin, kbinmax) in zip(binmin, binmax)])
-        self.points = [linspace(kbinmin, kbinmax, 30) for (kbinmin, kbinmax) in zip(binmin, binmax)]
+    def loadBinning(self, binning):
+        """Bin averages (weight x^2) of the cubic interpolation on the internal grid by Gauss-Legendre, exact for it; or the binning window (arr_p, mat_kp) (`pybird._binning`)"""
+        if binning['method'] == 'window': 
+            self.arr_p, self.mat_kp = (array(a) for a in pk_window(binning, 2 * arange(self.co.Nl), kmin=float(self.co.k[0])))
+            self.binning_window = True
+        else: 
+            points, matrix = quadrature_matrix(binning['edges'], self.co.s if self.cf else self.co.k)
+            self.binning_points, self.binning_matrix = array(points), array(matrix)
 
     def integrBinning(self, P):
-        """
-        Integrate over each bin of the data k's
-        """
-        if self.cf: integrand = interp1d(self.co.s, P, axis=-1, kind='cubic', bounds_error=False, fill_value=0)
-        else: integrand = interp1d(self.co.k, P, axis=-1, kind='cubic', bounds_error=False, fill_value=0)
-        res = array([trapz(integrand(pts) * pts**2, x=pts) for pts in self.points])
-        return moveaxis(res, 0, -1) / self.binvol
+        """Bin averages (..., Nbin) of ``P`` (..., Nx on the internal grid), cubic-interpolated to the Gauss-Legendre nodes."""
+        P = interp1d(self.co.s if self.cf else self.co.k, P, axis=-1, kind='cubic', bounds_error=False, fill_value=0)(self.binning_points)
+        return einsum('kq,...q->...k', self.binning_matrix, P)
 
     def xbinning(self, bird):
-        """
-        Apply binning in k-space for linear-spaced data k-array
-        """
+        """ Apply the binning to the templates of ``bird``: Gauss-Legendre averages, or the binning window. """
+        if self.binning_window: return self.Window(bird)
         if self.cf:
             if bird.with_bias:
                 bird.fullCf = self.integrBinning(bird.fullCf)
@@ -444,11 +366,15 @@ class Projection(object):
                 bird.Ploopl = self.integrBinning(bird.Ploopl)
                 if bird.with_stoch: bird.Pstl = self.integrBinning(bird.Pstl)
                 if bird.with_nnlo_counterterm: bird.Pnnlol = self.integrBinning(bird.Pnnlol)
+                if bird.with_fnl: bird.Pfnll = self.integrBinning(bird.Pfnll)
+
 
     def xdata(self, bird):
-        """
-        Interpolate the bird power spectrum on the data k-array
-        """
+        """Compatibility alias for interpolate()."""
+        return self.interpolate(bird)
+
+    def interpolate(self, bird):
+        """ Cubic interpolation of the templates of ``bird`` to ``xout`` (data k, or s for the correlation function). """
         if self.cf:
             if bird.with_bias:
                 bird.fullCf = interp1d(self.co.s, bird.fullCf, axis=-1, kind='cubic', bounds_error=False)(self.xout)
@@ -466,15 +392,15 @@ class Projection(object):
                 bird.Ploopl = interp1d(self.co.k, bird.Ploopl, axis=-1, kind='cubic', bounds_error=False)(self.xout)
                 if bird.with_stoch: bird.Pstl = interp1d(self.co.k, bird.Pstl, axis=-1, kind='cubic', bounds_error=False)(self.xout)
                 if bird.with_nnlo_counterterm: bird.Pnnlol = interp1d(self.co.k, bird.Pnnlol, axis=-1, kind='cubic', bounds_error=False)(self.xout)
+                if bird.with_fnl: bird.Pfnll = interp1d(self.co.k, bird.Pfnll, axis=-1, kind='cubic', bounds_error=False)(self.xout)
 
     def integrWedges(self, P):
+        """ Wedges (Nw, ..., Nx) of the multipoles ``P`` (Nl, ..., Nx) by ``wedge_mat_wl`` (Nw, Nl). """
         w = einsum('l...k,wl->w...k', P, self.wedge_mat_wl)
         return w
 
     def Wedges(self, bird):
-        """
-        Rotate multipoles to wedges
-        """
+        """ Rotate the multipoles of the templates of ``bird`` to wedges. """
         if self.cf:
             if bird.with_bias:
                 bird.fullCf = self.integrWedges(bird.fullCf)
@@ -492,15 +418,24 @@ class Projection(object):
                 bird.Ploopl = self.integrWedges(bird.Ploopl)
                 if bird.with_stoch: bird.Pstl = self.integrWedges(bird.Pstl)
                 if bird.with_nnlo_counterterm: bird.Pnnlol = self.integrWedges(bird.Pnnlol)
+                if bird.with_fnl: bird.Pfnll = self.integrWedges(bird.Pfnll)
 
     def Wedges_external(self, P):
-        return self.integrWedges(P, many=False)
+        return self.integrWedges(P)
 
     def mesheval1d(self, z1d, zm, func):
+        """ Cubic interpolation of ``func`` on ``z1d`` at ``zm`` (zero outside). """
         ifunc = interp1d(z1d, func, axis=-1, kind='cubic', bounds_error=False, fill_value=0.)
         return ifunc(zm)
 
     def redshift(self, bird, rz, Dz, fz, pk='Pk'):
+        """ Redshift-bin evolution: average ``C11l``, ``Cctl``, ``Cloopl`` over the bin with the growth ``Dz``, ``fz`` and the n(z) given at set-up, on the distances ``rz``.
+
+        For the power spectrum (``'Pk'`` in ``pk``) the line of sight is the endpoint one and the result is Fourier
+        transformed (``self.cf`` is then switched to False); for the correlation function, the mean line of sight.
+        The loop time dependence is approximate (D1^2 D2^2 for both 13 and 22 pieces, mean f powers), and the loop
+        powers of f are those of the 22 loop templates (``Nloop`` = 22).
+        """
 
         if 'Pk' in pk: # for the Pk, we use the endpoint LOS. We first do the line-of-sight integral in configuration space, then Fourier transform the integrated Cf to get the integrated Pk
             D1 = self.mesheval1d(self.zz, self.z1, Dz/bird.D)

@@ -3,58 +3,21 @@ from pybird.common import co
 import pybird.integrated_model_jax as integrated_model
 
 class Emulator():
-    """A class to emulate EFT of LSS calculations using neural networks.
-    
-    The Emulator class provides fast predictions for various components of the EFT
-    calculations by using pre-trained neural network models. It handles the emulation
-    of loop corrections, counterterms, and IR resummation components.
-    
-    Attributes:
-        emu_path (str): Path to directory containing emulator model files.
-        knots_path (str): Path to file containing emulator knot points.
-        kmax_emu (float): Maximum k value for which the emulator is valid.
-        co (Common): Common parameters shared across calculations.
-        knots (ndarray): Array of knot points used in the emulation.
-        logknots (ndarray): Log of the knot points.
-        
-        emu_ploopl_mono: Emulator model for monopole loop corrections.
-        emu_ploopl_quad: Emulator model for quadrupole loop corrections.
-        emu_ploopl_hex: Emulator model for hexadecapole loop corrections.
-        emu_IRPs11: Emulator model for IR resummation P11 terms.
-        emu_IRPsct: Emulator model for IR resummation counterterms.
-        emu_IRPsloop_mono: Emulator model for monopole IR resummation loop terms.
-        emu_IRPsloop_quad: Emulator model for quadrupole IR resummation loop terms.
-        emu_IRPsloop_hex: Emulator model for hexadecapole IR resummation loop terms.
-    
-    Methods:
-        load_models(): Load all emulator models from the specified path.
-        make_params(): Prepare input parameters for emulator predictions.
-        setPsCfl(): Set power spectrum and correlation function using emulator predictions.
-        PsCf_resum(): Apply IR resummation to emulated results.
+    """Neural-network emulator of the one-loop power spectrum templates (option ``with_emu``).
+
+    The networks (`pybird.integrated_model_jax.IntegratedModel`, files in ``emu_path``) take the linear power spectrum,
+    log(P/P_max) at the fixed ``knots`` (plus P_max and f for the resummed pieces), and return, per multipole, the 35 loop
+    templates of the exact-time basis (``Nloop`` = 35), unresummed (``emu_ploopl_*``) or IR-resummed (``emu_IRPs*``),
+    on the fixed emulator k array, up to ``kmax_emu`` = 0.4 h/Mpc.
     """
 
-    def __init__(self, emu_path, knots_path, load_models=True, co=co):
-        """Initialize the Emulator for fast EFT calculations.
-        
-        Parameters
-        ----------
-        emu_path : str
-            Path to directory containing trained emulator model files
-        knots_path : str
-            Path to file containing emulator knot points
-        load_models : bool, optional
-            Whether to load models immediately upon initialization, by default True
-        co : Common, optional
-            Common parameters object, by default co
-            
-        Notes
-        -----
-        The emulator provides 1000x speedup over full EFT calculations by using
-        pre-trained neural networks. Models are valid up to kmax_emu = 0.4 h/Mpc.
+    def __init__(self, emu_path, load_models=True, co=co):
+        """Read the emulator k array and knots from ``emu_path``, and load the networks if ``load_models``.
+
+        Modifies ``co`` in place: kmax is capped at 0.4 h/Mpc, ``co.k`` is replaced by the emulator k array (up to kmax), ``co.Nloop`` = 35.
         """
         
         self.emu_path = emu_path
-        self.knots_path = knots_path
         self.kmax_emu = 0.4
 
         if co.kmax > self.kmax_emu:
@@ -63,12 +26,12 @@ class Emulator():
         else:
             self.kmax_emu = co.kmax
 
-        with h5py.File(self.emu_path + "/k_emu.h5", "r") as f: k_emu = array(f["k_emu"]) #load the fixed emulator k-array
+        with h5py.File(self.emu_path + "/k_emu.h5", "r") as f: k_emu = array(f["k_emu"]) # load the fixed emulator k-array
         k_emu = k_emu[k_emu <= self.kmax_emu]
         co.k, co.Nk, co.Nloop = k_emu,  k_emu.shape[0], 35 # change internal k in the common class
         self.co = co
 
-        self.knots = load(self.knots_path) 
+        with h5py.File(self.emu_path + "/knots.h5", "r") as f: self.knots = array(f["knots"]) # load the fixed knots for linear power spectrum spline decomposition
         self.logknots = log(self.knots)  # Sorting and removing duplicates
 
         if load_models:
@@ -76,16 +39,7 @@ class Emulator():
 
 
     def load_models(self):
-        """Load all pre-trained emulator models from disk.
-
-        Notes
-        -----
-        This method loads neural network models for:
-        - Loop corrections (monopole, quadrupole, hexadecapole)
-        - IR resummation terms (P11, counterterms, loop terms)
-
-        Models are stored as HDF5 files and compiled for JAX execution.
-        """
+        """Load the eight networks (loops per multipole; IR-resummed P11, counterterm and loops per multipole) from the HDF5 files in ``emu_path``."""
         self.emu_ploopl_mono = integrated_model.IntegratedModel(None, None, None)
         self.emu_ploopl_mono.restore(self.emu_path + '/ploopl_mono_80knots_jax_model.h5')
 
@@ -113,30 +67,12 @@ class Emulator():
 
 
     def make_params(self, kk, pk, f=1.0, time=False, ir=False, pca=False):
-        """Prepare input parameters for emulator predictions.
-        
-        Parameters
-        ----------
-        kk : ndarray
-            k-array in h/Mpc
-        pk : ndarray
-            Linear power spectrum in (Mpc/h)^3
-        f : float, optional
-            Growth rate for RSD effects, by default 1.0
-        time : bool, optional
-            Whether to include time dependence, by default False
-        ir : bool, optional
-            Whether this is for IR resummation, by default False
-        pca : bool, optional
-            Whether to use PCA compression, by default False
-            
-        Returns
-        -------
-        ndarray
-            Formatted input parameters for the emulator models
+        """Set the network inputs ``params``: log(P/P_max) at the knots (linear in log-log), followed by P_max and ``f`` if ``ir``; also sets ``pk_max``.
+
+        Returns the log(P/P_max) at the knots. ``time`` and ``pca`` are unused.
         """
 
-        pk_max = max(pk)
+        pk_max = npmax(pk)
         self.pk_max = array(pk_max)
 
         pk_max_reshaped = self.pk_max.reshape(-1, 1)
@@ -156,29 +92,7 @@ class Emulator():
         return logpk
 
     def setPsCfl(self, bird, kk, pk, time, make_params=True):
-        """Set power spectrum and correlation function using emulator predictions.
-        
-        Uses neural network emulators to predict loop corrections and sets them
-        in the provided Bird object.
-
-        Parameters
-        ----------
-        bird : Bird
-            Bird object to store the emulated results
-        kk : ndarray
-            k-array in h/Mpc
-        pk : ndarray
-            Linear power spectrum in (Mpc/h)^3
-        time : bool
-            Whether to include time dependence
-        make_params : bool, optional
-            Whether to prepare input parameters, by default True
-            
-        Notes
-        -----
-        This method emulates the computationally expensive loop calculations,
-        providing predictions for P22, P13, and correlation function multipoles.
-        """
+        """Set ``bird.Ploopl`` (Nl, 35, Nk), the unresummed loops, from the emulator (inputs rebuilt from ``kk``, ``pk`` if ``make_params``; ``time`` is unused)."""
         if make_params: self.make_params(kk, pk, time=time,ir=False)
 
         predictions = hstack([
@@ -193,6 +107,7 @@ class Emulator():
         bird.Ploopl = predictions.reshape(shape)[:self.co.Nl, :, :self.co.Nk] * scaling_factor
 
     def PsCf_resum(self, bird, kk, pk, f, time, make_params=True,ir=True, pca=False):
+        """Set the IR-resummed templates from the emulator: ``bird.Pctl`` and ``bird.Ploopl`` are replaced, the emulated IR correction is added to ``bird.P11l``."""
         if make_params: self.make_params(kk, pk, f=f, time=time, ir=ir, pca=pca)
 
         shape_3 = (3, 3, -1)
@@ -214,4 +129,3 @@ class Emulator():
         bird.Pctl = fullIRPsct[:self.co.Nl, :, :self.co.Nk]
         bird.Ploopl = fullIRPsloop[:self.co.Nl, :, :self.co.Nk] 
         bird.P11l += fullIRPs11[:self.co.Nl, :, :self.co.Nk]
-

@@ -1,280 +1,139 @@
-#!/usr/bin/env python3
-"""
-Test script for PyBird Likelihood class.
-Tests core functionality of the Likelihood class with mock data for speed.
-"""
-
+"""Likelihood: data loading, the chi2 with and without analytic marginalisation against direct linear algebra, nuisance names per sky, lognormal priors, BAO fiducials."""
 import numpy as np
-import sys
-import os
+import pytest
 
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-
-from test_utils import MockData, TestHelpers, get_default_correlator_config, get_default_eft_params, get_default_likelihood_config, check_imports
+from pybird.likelihood import Likelihood, get_whitening
+from pybird.module import c_light
 
 
-def test_likelihood_import():
-    """Test if Likelihood class can be imported."""
-    try:
-        from pybird.likelihood import Likelihood
-        print("✓ Likelihood class imported successfully")
-        return True
-    except ImportError as e:
-        print(f"✗ Failed to import Likelihood class: {e}")
-        return False
+def test_likelihood_loads_helper_written_dataset(likelihood_dataset):
+    config, x, multipoles, _ = likelihood_dataset
+    likelihood = Likelihood(config, verbose=False)
+
+    assert likelihood.nsky == 1
+    assert likelihood.y_sky[0].shape == (multipoles.size,)
+    assert likelihood.p_sky[0].shape == (multipoles.size, multipoles.size)
+    np.testing.assert_allclose(likelihood.d_sky[0]["x"], x)
+    assert likelihood.d_sky[0]["nsims"] == 2048
 
 
-def test_likelihood_initialization():
-    """Test Likelihood class initialization."""
-    try:
-        from pybird.likelihood import Likelihood
-        
-        # Get proper configuration
-        config = get_default_likelihood_config()
-        
-        # Initialize Likelihood object
-        likelihood = Likelihood(config, verbose=False)
-        
-        # Check that basic attributes exist
-        assert hasattr(likelihood, 'c'), "Likelihood should have 'c' attribute"
-        assert hasattr(likelihood, 'nsky'), "Likelihood should have 'nsky' attribute"
-        assert hasattr(likelihood, 'correlator_sky'), "Likelihood should have 'correlator_sky' attribute"
-        assert likelihood.nsky == 1, "nsky should be 1 for single sky"
-        assert len(likelihood.correlator_sky) == 1, "Should have 1 correlator"
-        
-        print("✓ Likelihood initialization successful")
-        print(f"  nsky: {likelihood.nsky}")
-        print(f"  correlators: {len(likelihood.correlator_sky)}")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Likelihood initialization failed: {e}")
-        return False
+def test_non_marginalized_chi2_matches_quadratic_form(likelihood_dataset):
+    config, _, _, _ = likelihood_dataset
+    likelihood = Likelihood(config, verbose=False)
+    residual = np.linspace(-1.0, 1.0, likelihood.y_all.size)
+
+    actual = likelihood.get_chi2_non_marg(residual, likelihood.p_all)
+    expected = residual @ likelihood.d_sky[0]['p'] @ residual
+
+    assert actual == pytest.approx(expected)
 
 
-def test_likelihood_set_data():
-    """Test Likelihood set_data method with mock data."""
-    try:
-        from pybird.likelihood import Likelihood
-        
-        # Get proper configuration with mock data
-        config = get_default_likelihood_config()
-        
-        # Initialize Likelihood
-        likelihood = Likelihood(config, verbose=False)
-        
-        # Check that data was loaded
-        assert hasattr(likelihood, 'y_sky'), "Likelihood should have 'y_sky' attribute"
-        assert hasattr(likelihood, 'd_sky'), "Likelihood should have 'd_sky' attribute"
-        assert hasattr(likelihood, 'p_sky'), "Likelihood should have 'p_sky' attribute"
-        assert hasattr(likelihood, 'm_sky'), "Likelihood should have 'm_sky' attribute"
-        
-        assert len(likelihood.y_sky) == 1, "Should have 1 sky patch"
-        assert len(likelihood.d_sky) == 1, "Should have 1 sky patch"
-        assert len(likelihood.p_sky) == 1, "Should have 1 sky patch"
-        assert len(likelihood.m_sky) == 1, "Should have 1 sky patch"
-        
-        # Check data shapes
-        assert likelihood.y_sky[0].shape[0] > 0, "Data vector should have positive length"
-        assert likelihood.p_sky[0].shape[0] == likelihood.p_sky[0].shape[1], "Precision matrix should be square"
-        assert likelihood.p_sky[0].shape[0] == likelihood.y_sky[0].shape[0], "Precision matrix should match data vector"
-        
-        print("✓ Likelihood set_data successful")
-        print(f"  Data shape: {likelihood.y_sky[0].shape}")
-        print(f"  Precision matrix shape: {likelihood.p_sky[0].shape}")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Likelihood set_data failed: {e}")
-        return False
+def test_marginalized_chi2_matches_direct_linear_algebra():
+    likelihood = Likelihood.__new__(Likelihood)
+    prior_precision, prior_mean = np.diag([4.0, 9.0]), np.array([0.3, -0.2])
+    likelihood.P_bg_prior, likelihood.z_bg_prior = np.sqrt(prior_precision), -np.sqrt(prior_precision) @ prior_mean
+    likelihood.c = {"drop_logdet": False, "get_maxlkl": False}
+    theory = np.array([1.0, -2.0, 0.5])
+    templates = np.array([[1.0, 0.0, 1.0], [0.0, 1.0, -1.0]])
+    precision = np.array([[2.0, 0.5, 0.0], [0.5, 3.0, 0.2], [0.0, 0.2, 4.0]])
+
+    chi2, best_fit = likelihood.get_chi2_marg(
+        [theory], [templates], [get_whitening(precision)]
+    )
+    fisher = templates @ precision @ templates.T + prior_precision
+    linear = templates @ precision @ theory - prior_precision @ prior_mean
+    expected_best_fit = -np.linalg.solve(fisher, linear)
+    expected_chi2 = theory @ precision @ theory + prior_mean @ prior_precision @ prior_mean - linear @ np.linalg.solve(
+        fisher, linear
+    ) + np.linalg.slogdet(fisher)[1]
+
+    np.testing.assert_allclose(best_fit, expected_best_fit)
+    assert chi2 == pytest.approx(expected_chi2)
 
 
-def test_likelihood_eft_parameters():
-    """Test Likelihood EFT parameter setup."""
-    try:
-        from pybird.likelihood import Likelihood
-        
-        # Use proper configuration
-        config = get_default_likelihood_config()
-        
-        # Initialize Likelihood
-        likelihood = Likelihood(config, verbose=False)
-        
-        # Check EFT parameter setup
-        assert hasattr(likelihood, 'b_name'), "Likelihood should have 'b_name' attribute"
-        assert hasattr(likelihood, 'bg_name'), "Likelihood should have 'bg_name' attribute"
-        assert hasattr(likelihood, 'bng_name'), "Likelihood should have 'bng_name' attribute"
-        
-        # Check that EFT parameters are set up correctly
-        assert 'b1' in likelihood.b_name, "b1 should be in EFT parameters"
-        assert 'b2' in likelihood.b_name, "b2 should be in EFT parameters"
-        assert 'b4' in likelihood.b_name, "b4 should be in EFT parameters"
-        
-        print("✓ Likelihood EFT parameters successful")
-        print(f"  EFT parameters: {likelihood.b_name}")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Likelihood EFT parameters failed: {e}")
-        return False
+def test_nuisance_parameters_are_assigned_by_sky_name():
+    likelihood = Likelihood.__new__(Likelihood)
+    likelihood.c = {
+        "sky": {"BGS": {}, "LRG1": {}},
+        "with_fnl": False,
+    }
+    likelihood.nsky = 2
+    likelihood.b_name = ["b1", "c2"]
+
+    result = likelihood.get_nuisance(
+        np.array([1.5, 0.2, 2.0, -0.1]),
+        ["b1_BGS", "c2_BGS", "b1_LRG1", "c2_LRG1"],
+    )
+
+    assert result == [{"b1": 1.5, "c2": 0.2}, {"b1": 2.0, "c2": -0.1}]
 
 
-def test_likelihood_chi2_computation():
-    """Test Likelihood chi2 computation with mock data."""
-    try:
-        from pybird.likelihood import Likelihood
-        
-        # Use proper configuration
-        config = get_default_likelihood_config()
-        
-        # Initialize Likelihood
-        likelihood = Likelihood(config, verbose=False)
-        
-        # Test chi2 computation (this is basic, full test would need correlator)
-        # For now, just check that the method exists and attributes are set
-        assert hasattr(likelihood, 'get_chi2_non_marg'), "Likelihood should have get_chi2_non_marg method"
-        assert hasattr(likelihood, 'y_all'), "Likelihood should have y_all attribute"
-        assert hasattr(likelihood, 'p_all'), "Likelihood should have p_all attribute"
-        
-        # Check data shapes
-        expected_size = 3 * 50  # 3 multipoles * 50 k-bins
-        assert likelihood.y_all.shape[0] == expected_size, f"y_all should have {expected_size} elements"
-        assert likelihood.p_all.shape == (expected_size, expected_size), f"p_all should be {expected_size}x{expected_size}"
-        
-        print("✓ Likelihood chi2 computation setup successful")
-        print(f"  Data vector shape: {likelihood.y_all.shape}")
-        print(f"  Precision matrix shape: {likelihood.p_all.shape}")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Likelihood chi2 computation failed: {e}")
-        return False
+@pytest.mark.parametrize("collapse", [True, False])
+def test_fnl_nuisance_parameters_are_assigned_by_name(collapse):
+    """fNL parameters may come anywhere in the free list: the EFT parameters were dropped by position (b1 = 0 with ['b1', 'c2', 'fnl_eq'])."""
+    likelihood = Likelihood.__new__(Likelihood)
+    likelihood.c = {"sky": {"S": {}}, "with_fnl": True, "fnl_shape": ["eq"], "with_bfnl_from_collapse": collapse}
+    likelihood.nsky, likelihood.b_name = 1, ["b1", "c2"]
+    names, values = ["b1", "c2", "fnl_eq"], [2.0, 0.4, 25.]
+    if not collapse: names, values = names + ["db2fnl_eq", "db1fnl_eq"], values + [1.2, 0.9]
+    result = likelihood.get_nuisance(np.array(values), names)
+    expected = {"b1": 2.0, "c2": 0.4, "fnl_eq": 25.}
+    if not collapse: expected.update(db1fnl_eq=0.9, db2fnl_eq=1.2)
+    assert result == [expected]
 
 
-def test_likelihood_different_configs():
-    """Test Likelihood with different configurations."""
-    try:
-        from pybird.likelihood import Likelihood
-        
-        # Test different configurations by modifying the base config
-        configs = [
-            {'with_stoch': False},
-            {'multipole': 2},
-            {'with_resum': False},
-        ]
-        
-        for i, config_update in enumerate(configs):
-            try:
-                # Start with proper base configuration
-                config = get_default_likelihood_config()
-                
-                # Apply updates
-                config.update(config_update)
-                
-                # Update sky bounds if multipole changed
-                if 'multipole' in config_update:
-                    multipole = config_update['multipole']
-                    k_min, k_max = 0.01, 0.4
-                    config['sky']['sky_1']['min'] = [k_min] * multipole
-                    config['sky']['sky_1']['max'] = [k_max] * multipole
-                
-                # Initialize Likelihood
-                likelihood = Likelihood(config, verbose=False)
-                
-                # Check that initialization worked
-                assert hasattr(likelihood, 'correlator_sky'), "Likelihood should have correlator_sky"
-                assert len(likelihood.correlator_sky) == 1, "Should have 1 correlator"
-                
-                print(f"✓ Configuration {i+1} works: {config_update}")
-                
-            except Exception as e:
-                print(f"✗ Configuration {i+1} failed: {config_update} - {e}")
-                return False
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Likelihood different configs failed: {e}")
-        return False
+def test_lognormal_prior_includes_full_jacobian():
+    likelihood = Likelihood.__new__(Likelihood)
+    likelihood.bng_name = []
+    likelihood.bnlog_name = ["b"]
+    likelihood.bnlog_prior_mean = np.array([[0.0]])
+    likelihood.bnlog_prior_sigma = np.array([[1.0]])
+    likelihood.prior_inv_corr_matrix = np.eye(1)
+    likelihood.nsky = 1
+    likelihood.marg_lkl = False
+    likelihood.c = {"get_maxlkl": False}
+
+    assert likelihood.get_prior([{"b": np.e}]) == pytest.approx(-1.5)
 
 
-def test_likelihood_multiple_sky():
-    """Test Likelihood with multiple sky patches."""
-    try:
-        from pybird.likelihood import Likelihood
-        
-        # For now, just test that the single sky case works correctly
-        # Creating multiple sky patches requires complex HDF5 structures
-        config = get_default_likelihood_config()
-        
-        # Initialize Likelihood
-        likelihood = Likelihood(config, verbose=False)
-        
-        # Check that single sky patch was set up correctly
-        assert likelihood.nsky == 1, "Should have 1 sky patch"
-        assert len(likelihood.y_sky) == 1, "Should have 1 data vector"
-        assert len(likelihood.d_sky) == 1, "Should have 1 data dictionary"
-        assert len(likelihood.correlator_sky) == 1, "Should have 1 correlator"
-        
-        # Check that all sky-related attributes are consistent
-        assert len(likelihood.m_sky) == likelihood.nsky, "m_sky should match nsky"
-        assert len(likelihood.p_sky) == likelihood.nsky, "p_sky should match nsky"
-        assert len(likelihood.out) == likelihood.nsky, "out should match nsky"
-        
-        print("✓ Likelihood multiple sky successful")
-        print(f"  Number of sky patches: {likelihood.nsky}")
-        print(f"  Data vector length: {len(likelihood.y_sky[0])}")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Likelihood multiple sky failed: {e}")
-        return False
+def test_legacy_bao_fiducials_preserve_distance_convention():
+    z, hubble, distance, rd = 0.57, 93.0, 1350.0, 147.0
 
+    class FiducialEngine:
+        def Hubble(self, _z):
+            return hubble / (c_light * 1e-3)
 
-def main():
-    """Run all Likelihood tests."""
-    print("Testing PyBird Likelihood Class")
-    print("=" * 50)
-    
-    tests = [
-        ("Likelihood import", test_likelihood_import),
-        ("Likelihood initialization", test_likelihood_initialization),
-        ("Likelihood set_data", test_likelihood_set_data),
-        ("Likelihood EFT parameters", test_likelihood_eft_parameters),
-        ("Likelihood chi2 computation", test_likelihood_chi2_computation),
-        ("Likelihood different configs", test_likelihood_different_configs),
-        ("Likelihood multiple sky", test_likelihood_multiple_sky),
+        def angular_distance(self, _z):
+            return distance
+
+        def rs_drag(self):
+            return rd
+
+    likelihood = Likelihood.__new__(Likelihood)
+    likelihood.d_sky = [
+        {"z": z, "bao_rec_fid": {"H": hubble, "D": distance, "rd": rd}}
     ]
-    
-    results = {}
-    all_passed = True
-    
-    for test_name, test_func in tests:
-        success = TestHelpers.run_test(test_func, test_name)
-        results[test_name] = success
-        if not success:
-            all_passed = False
-    
-    print("\n" + "=" * 50)
-    print("Test Summary:")
-    for test_name, result in results.items():
-        status = "✓ PASS" if result else "✗ FAIL"
-        print(f"  {test_name}: {status}")
-    
-    if all_passed:
-        print("\n✓ All Likelihood tests passed!")
-        return True
-    else:
-        print("\n✗ Some Likelihood tests failed.")
-        return False
+
+    np.testing.assert_allclose(
+        likelihood.get_alpha_bao_rec(FiducialEngine()), [1.0, 1.0]
+    )
 
 
-if __name__ == "__main__":
-    success = main()
-    sys.exit(0 if success else 1) 
+def test_isotropic_bao_returns_one_dilation_parameter():
+    likelihood = Likelihood.__new__(Likelihood)
+    likelihood.d_sky = [
+        {
+            "z": 0.8,
+            "bao_rec_fid": {
+                "iso": True,
+                "DH_over_rd_fid": 20.0,
+                "DM_over_rd_fid": 15.0,
+            },
+        }
+    ]
+
+    alpha = likelihood.get_alpha_bao_rec(
+        {"DH": 2000.0, "DM": 1500.0, "rd": 100.0}, cosmo_module=None
+    )
+
+    np.testing.assert_allclose(alpha, [1.0])

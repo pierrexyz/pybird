@@ -1,0 +1,208 @@
+data_path: data/eftboss/
+data_file: boss_dr12_2pt.h5
+multipole: 2
+with_resum: true
+with_ap: true
+with_survey_mask: true
+with_bao_rec: false
+sky:
+  cmass_ngc:
+    min_pk:
+    - 0.01
+    - 0.01
+    max_pk:
+    - 0.2
+    - 0.2
+  cmass_sgc:
+    min_pk:
+    - 0.01
+    - 0.01
+    max_pk:
+    - 0.2
+    - 0.2
+  lowz_ngc:
+    min_pk:
+    - 0.01
+    - 0.01
+    max_pk:
+    - 0.2
+    - 0.2
+  lowz_sgc:
+    min_pk:
+    - 0.01
+    - 0.01
+    max_pk:
+    - 0.2
+    - 0.2
+km: 0.7
+kr: 0.25
+nd: 0.0004
+eft_basis: eth
+with_nnlo_counterterm: false
+output: bPk
+write:
+  save: false
+  fake: false
+  plot: false
+  show: false
+  out_path: data/eftboss/out/
+  out_name: boss_pk_eth_4sky
+eft_prior:
+  Bb1:
+    type: flat
+  Bb2:
+    type: gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  Bb5:
+    type: gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  Bb3:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  Bb8:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  Bc1:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 4.0
+    - 4.0
+    - 4.0
+    - 4.0
+  Bc2:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 4.0
+    - 4.0
+    - 4.0
+    - 4.0
+  Bc3:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 4.0
+    - 4.0
+    - 4.0
+    - 4.0
+  Bc4:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  Be1:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 0.2
+    - 0.2
+    - 0.2
+    - 0.2
+  Be2:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 4.0
+    - 4.0
+    - 4.0
+    - 4.0
+  ce2:
+    type: marg_gauss
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  cr4:
+    type: unvaried
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+  cr6:
+    type: unvaried
+    mean:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    range:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0

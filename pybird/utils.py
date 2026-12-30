@@ -2,29 +2,63 @@ import numpy as np
 from itertools import permutations, combinations_with_replacement
 from pathlib import Path
 import os
+import sysconfig
+
+
+def _get_path_cache():        
+    """Cache directory of the loop matrices and bispectrum operators, user_cache_dir/loop_matrices (created if missing)"""
+    try:
+        import platformdirs
+        cache_dir = platformdirs.user_cache_dir("pybird", "pybird")
+    except ImportError:
+        # Fallback if platformdirs somehow not available
+        import tempfile
+        cache_dir = os.path.join(tempfile.gettempdir(), "pybird_cache")
+    
+    path = os.path.join(cache_dir, 'loop_matrices')
+    # Create directory if it doesn't exist
+    os.makedirs(path, exist_ok=True)
+    return path
+
+def clear_cache(days=None, dry_run=False, path=None):
+    """Remove the cached bispectrum operators (Mbisp_grid_to_*.h5, rebuilt when needed) unused for more than days (all if None); returns (files, bytes)"""
+    import time
+    files = [f for f in Path(path or _get_path_cache()).glob('Mbisp_grid_to_*.h5') if days is None or time.time() - f.stat().st_mtime > 86400 * days] # a cache hit refreshes the mtime
+    size = sum(f.stat().st_size for f in files)
+    if not dry_run:
+        for f in files: f.unlink()
+    return files, size
+
+def clear_cache_main(argv=None):
+    """pybird-clear-cache: remove the cached bispectrum operators"""
+    import argparse
+    parser = argparse.ArgumentParser(description=clear_cache.__doc__)
+    parser.add_argument("--days", type=float, help="Only the operators unused for more than this many days")
+    parser.add_argument("--dry-run", action="store_true", help="List them without removing them")
+    args = parser.parse_args(argv)
+    files, size = clear_cache(args.days, args.dry_run)
+    print('%s %d cached operators (%.2f GB) in %s' % ('Would remove' if args.dry_run else 'Removed', len(files), size / 1e9, _get_path_cache()))
+
+def get_data_path(directory="emu_data"):
+    """Path of the packaged data directory `directory` (in the package, the repository's data/, or share/pybird); the first candidate if none exists"""
+    # Emulator data directory is now included in the package
+    package_dir = Path(__file__).parent
+    candidates = [
+        package_dir / directory,
+        package_dir.parent / "data" / directory,
+        Path(sysconfig.get_path("data")) / "share" / "pybird" / directory,
+    ]
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0]
 
 
 def diff_all(f, x, max_order=4, epsilon=2.e-3):
-    """
-    Computes all derivatives of a function f: ℝⁿ → ℝᵐ at point x up to `max_order`
-    using central finite differences with memoized evaluation reuse.
+    """Derivatives of f: R^n -> R^m at x up to `max_order` (<= 4) by central finite differences, evaluations memoised.
 
-    Parameters:
-        f         : callable, ℝⁿ → ℝᵐ
-        x         : 1D array of shape (n,)
-        max_order : int, in [0, 4]; highest derivative order to compute
-        epsilon   : scalar or array of shape (n,); finite difference step size
-
-    Returns:
-        List of derivatives up to `max_order`, where each element is:
-            [0] → f(x)                of shape (m,)
-            [1] → Jacobian            of shape (m, n)
-            [2] → Hessian             of shape (m, n, n)
-            [3] → 3rd-order tensor    of shape (m, n, n, n)
-            [4] → 4th-order tensor    of shape (m, n, n, n, n)
-
-        For example, if max_order = 2, the return value is:
-            [f(x), Jacobian, Hessian]
+    `epsilon`: a scalar is a relative step, max(3e-3, epsilon abs(x)); an array (n,) gives absolute steps per axis.
+    Returns [f(x) (m,), Jacobian (m, n), Hessian (m, n, n), ...] up to order `max_order`.
     """
 
     x = np.atleast_1d(x).astype(float)
@@ -49,7 +83,7 @@ def diff_all(f, x, max_order=4, epsilon=2.e-3):
         return cache[key]
 
     def s(*dirs):
-        return sum(d * eps for d, eps in zip(np.stack(dirs), epsilon))
+        return np.sum(dirs, axis=0) * epsilon # step epsilon[i] along axis i
 
     results = [fx.copy()] # 0th-order
 
@@ -103,37 +137,9 @@ def diff_all(f, x, max_order=4, epsilon=2.e-3):
     return results
 
 
-def get_data_path():
-    """
-    Get the path to the emulator data directory, works for both development and PyPI installation.
-    
-    Returns:
-        Path: Path to the emulator data directory
-    """
-    # Emulator data directory is now included in the package
-    package_dir = Path(__file__).parent
-    emu_data_path = package_dir / "emu_data"
-    
-    if emu_data_path.exists():
-        return emu_data_path
-    
-    # Fallback to development layout if package data not found
-    dev_data_path = package_dir.parent / "data"
-    return dev_data_path
-
-
 
 def reshape_bird(array, L):
-    """
-    Reshape 1D concatenated array back to the original arrays (P11l, Pctl, Ploopl).
-
-    Parameters:
-        - array: The input array (1D for original, higher dimensions for derivatives)
-        - L: The object that contains correlator_sky objects and original shapes
-
-    Returns:
-        - A list of reshaped tuples (P11l, Pctl, Ploopl) for each correlator_sky
-    """
+    """Split a 1D concatenated array into (f, H, DA, P11l, Pctl, Ploopl, Pstl) per sky, shapes from the birds of the likelihood `L`"""
     original_arrays = []
     idx = 0
     
@@ -169,21 +175,7 @@ def reshape_bird(array, L):
 
 
 def gauss_lobatto(n):
-    """
-    Compute the Gauss–Lobatto nodes and weights on the interval [-1, 1].
-
-    Parameters
-    ----------
-    n : int
-        Number of quadrature points (must be ≥ 2)
-    
-    Returns
-    -------
-    x : ndarray
-        Nodes (abscissas) in [-1, 1]
-    w : ndarray
-        Corresponding weights
-    """
+    """Gauss–Lobatto nodes and weights on [-1, 1] (superseded by the definition below)"""
     if n < 2:
         raise ValueError("Gauss-Lobatto rule requires at least 2 nodes")
 
@@ -210,6 +202,7 @@ def gauss_lobatto(n):
     return x, w
 
 def gauss_lobatto(n):
+    """Gauss–Lobatto nodes and weights on [-1, 1], n >= 2 points (endpoints included)"""
     if n < 2:
         raise ValueError("Need at least 2 points")
         
@@ -219,8 +212,63 @@ def gauss_lobatto(n):
     # Interior nodes: roots of the derivative of P_{n-1}(x)
     Pn1 = Legendre.basis(n - 1)
     dPn1 = Pn1.deriv()
-    x = concatenate(([-1.], dPn1.roots(), [-1.]))
+    x = concatenate(([-1.], dPn1.roots(), [1.]))
 
     w = array([2 / (n * (n - 1) * Pn1(xi)**2) for xi in x])
     
     return x, w
+
+def gauss_lobatto_interval(n, a=-1., b=1.):
+    """Gauss–Lobatto nodes and weights on [a, b]"""
+    xhat, what = gauss_lobatto(n)
+    x = 0.5*(b - a)*xhat + 0.5*(a + b)
+    w = 0.5*(b - a)*what
+    return x, w
+
+from numpy.polynomial.legendre import leggauss
+
+def gauss_legendre_interval(n, a=-1., b=1.):
+    """Gauss–Legendre nodes and weights on [a, b]"""
+    xhat, what = leggauss(n)          # nodes/weights on [-1,1]
+    x = 0.5*(b-a)*xhat + 0.5*(a+b)
+    w = 0.5*(b-a)*what
+    return x, w
+
+
+
+from numpy.polynomial.legendre import Legendre
+
+def wedge_rotation_matrix(mu_edges=[0, 0.5, 1.], ells=(0, 2), normalize=True):
+    """Matrix A (n_wedge, n_ell) from multipoles to mu wedges, w_i = sum_l A_il P_l(k).
+
+    A_il is the integral of L_l(mu) over [mu_i, mu_i+1] (strictly increasing `mu_edges` in [-1, 1]),
+    divided by the wedge width if `normalize` (mu average).
+    """
+    mu_edges = np.asarray(mu_edges, dtype=float)
+    if mu_edges.ndim != 1 or mu_edges.size < 2:
+        raise ValueError("mu_edges must be a 1D array with length >= 2.")
+    if not np.all(np.diff(mu_edges) > 0):
+        raise ValueError("mu_edges must be strictly increasing.")
+    if np.any(mu_edges < -1.0) or np.any(mu_edges > 1.0):
+        raise ValueError("mu_edges must lie within [-1, 1].")
+
+    ells = tuple(int(l) for l in ells)
+    if any(l < 0 for l in ells):
+        raise ValueError("All ells must be non-negative integers.")
+
+    n_wedge = mu_edges.size - 1
+    n_ell = len(ells)
+    A = np.zeros((n_wedge, n_ell), dtype=float)
+
+    for j, ell in enumerate(ells):
+        # Legendre polynomial L_ell(μ) and its antiderivative
+        L = Legendre.basis(ell)
+        F = L.integ()  # antiderivative in Legendre basis
+        for i in range(n_wedge):
+            a, b = mu_edges[i], mu_edges[i + 1]
+            val = F(b) - F(a)  # ∫_a^b L_ell(μ) dμ
+            if normalize:
+                val /= (b - a)
+            A[i, j] = val
+
+    return A
